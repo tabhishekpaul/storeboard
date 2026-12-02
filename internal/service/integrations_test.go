@@ -20,22 +20,27 @@ import (
 )
 
 type fakeLister struct {
-	apps []provider.App
-	err  error
+	apps       []provider.App
+	err        error
+	listing    provider.AppListing
+	listingErr error
 }
 
 func (f *fakeLister) ListApps(context.Context) ([]provider.App, error) { return f.apps, f.err }
+func (f *fakeLister) FetchListing(context.Context, provider.App) (provider.AppListing, error) {
+	return f.listing, f.listingErr
+}
 
 type fakeStores struct {
 	ios     *fakeLister
 	gotCred appstore.Credentials
 }
 
-func (f *fakeStores) AppStore(c appstore.Credentials) (provider.AppLister, error) {
+func (f *fakeStores) AppStore(c appstore.Credentials) (provider.Store, error) {
 	f.gotCred = c
 	return f.ios, nil
 }
-func (f *fakeStores) GooglePlay([]byte) (provider.AppLister, error) { return nil, errors.New("unused") }
+func (f *fakeStores) GooglePlay([]byte) (provider.Store, error) { return nil, errors.New("unused") }
 
 func p8(t *testing.T) string {
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

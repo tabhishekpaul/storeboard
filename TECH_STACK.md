@@ -91,8 +91,8 @@ app := fiber.New(fiber.Config{
 | Feature | Data source | Stack pieces |
 |---|---|---|
 | **App discovery** ✅ built | App Store Connect API `GET /v1/apps`; Play Developer Reporting API `apps:search` | stdlib ES256/RS256 signing, json/v2 |
-| Store listing metadata per locale (title, subtitle, description, keywords, what's new) | App Store Connect API (app info + version localizations); Google Play Developer API (`edits.listings`) | json/v2 |
-| Listing health audit (character limits, unused keyword space, missing locales, duplicated words) | Derived from the metadata above | Go rules; optional LLM suggestions |
+| **Store listing metadata per locale** ✅ built (title, subtitle/short description, description, keywords, promo text, what's new) | App Store Connect API (live app info + version localizations); Google Play Developer API (`edits.details` / `edits.listings` in a temporary edit that is deleted, never committed) | json/v2 |
+| **Listing quality check** ✅ built: 0–100 score per locale and per app, with errors, warnings and tips (limits, unused indexed space, keyword-field waste, promo terms/emoji/caps in titles, Play keyword stuffing, missing locales) | Derived from the metadata above | `internal/aso` (pure Go rules); optional LLM suggestions later |
 | Store funnel: impressions, product page views, conversion, downloads by source (search, browse, referrer) | App Store Connect Analytics Reports API; Play Console store performance reports (GCS) | `compress/gzip`, `encoding/csv`, SQLite time series |
 | Search terms that bring visitors and installs | App Store Connect analytics (source/search breakdowns); Play store performance by search term | SQLite time series |
 | Installs, uninstalls, active devices (Android) | Play Console reports in GCS (`gs://pubsite_prod_…/stats/…`) | GCS JSON API over `net/http`, `encoding/csv` |

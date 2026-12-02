@@ -1,0 +1,169 @@
+package view
+
+import (
+	"time"
+
+	"github.com/tabhishekpaul/storeboard/internal/aso"
+)
+
+templ ListingPage(p Page, d ListingPageData, now time.Time) {
+	@Layout(p) {
+		@PageHeader(d.App.Name, listingSubtitle(d)) {
+			if d.SyncedAt > 0 {
+				<span class="date-pill">
+					@icon("clock")
+					Synced { ago(d.SyncedAt, now) }
+				</span>
+			}
+			if d.CanSync {
+				<form method="post" action={ templ.SafeURL("/apps/" + id(d.App.ID) + "/listing/sync") } hx-boost="false">
+					@CSRFField(p)
+					<button type="submit" class="btn primary">
+						@icon("refresh")
+						Sync listing
+					</button>
+				</form>
+			}
+		}
+		<nav class="crumbs"><a href="/apps">Apps</a> / <span>{ d.App.Name }</span></nav>
+		if d.App.ListingError != "" {
+			<div class="note deny page-note">
+				@icon("x")
+				<p><strong>Last listing sync failed:</strong>{ " " }{ d.App.ListingError }</p>
+			</div>
+		}
+		if !d.Synced() {
+			<section class="card empty">
+				@icon("policy")
+				<p>This app's store listing hasn't been synced yet.</p>
+				if d.CanSync {
+					<p class="muted small">Use <strong>Sync listing</strong> to fetch it from { d.App.SourceLabel() }.</p>
+				}
+			</section>
+		} else {
+			@listingBody(d)
+		}
+	}
+}
+
+func listingSubtitle(d ListingPageData) string {
+	s := "Android · " + d.App.StoreID
+	if d.App.Platform == "ios" {
+		s = "iOS · " + d.App.BundleID
+		if d.App.LiveVersion != "" {
+			s += " · version " + d.App.LiveVersion
+		}
+	}
+	return s + " · live listing from " + d.App.SourceLabel()
+}
+
+templ listingBody(d ListingPageData) {
+	{{ l, r := d.Current() }}
+	<div class="listing-grid">
+		<section class="card score-card">
+			<header class="card-head">
+				<h2>Listing score</h2>
+				<span class={ "score-pill " + ScoreClass(d.Score) }>{ ScoreWord(d.Score) }</span>
+			</header>
+			@gauge(d.Score, "Average across locales (default locale counts double)")
+			<ul class="locale-scores">
+				for i, rep := range d.Reports {
+					<li>
+						<a href={ templ.SafeURL("?locale=" + rep.Locale) } class={ localeTabClass(i == d.Selected) }>
+							<span class="mono">{ rep.Locale }</span>
+							<span class={ "score-dot " + ScoreClass(rep.Score) }>{ id(int64(rep.Score)) }</span>
+						</a>
+					</li>
+				}
+			</ul>
+		</section>
+		<section class="card findings-card">
+			<header class="card-head">
+				<h2>What to improve</h2>
+				{{ e, w, t := r.Counts() }}
+				<span class="muted small">{ l.Locale } · { id(int64(e)) } errors · { id(int64(w)) } warnings · { id(int64(t)) } tips</span>
+			</header>
+			if len(r.Findings) == 0 && len(d.AppFindings) == 0 {
+				@Note("Nothing to fix.", "check") {
+					This locale follows every rule Storeboard checks.
+				}
+			}
+			<ul class="findings">
+				for _, f := range d.AppFindings {
+					@findingItem(l.Platform, f)
+				}
+				for _, f := range r.Findings {
+					@findingItem(l.Platform, f)
+				}
+			</ul>
+		</section>
+	</div>
+	<div class="field-grid">
+		for _, f := range FieldUses(l) {
+			@fieldCard(f, r)
+		}
+	</div>
+}
+
+templ gauge(score int, caption string) {
+	<figure class="gauge" role="img" aria-label={ "Score " + id(int64(score)) + " out of 100" }>
+		<svg viewBox="0 0 260 150" aria-hidden="true">
+			<defs>
+				<linearGradient id="gaugeOn" x1="0" y1="1" x2="1" y2="0">
+					<stop offset="0" stop-color="#7646ff"></stop>
+					<stop offset="1" stop-color="#b8a0ff"></stop>
+				</linearGradient>
+			</defs>
+			for _, b := range Gauge(score) {
+				<rect x="-6.5" y="-126" width="13" height="36" rx="6.5" transform={ b.Transform } class={ templ.KV("on", b.On) }></rect>
+			}
+		</svg>
+		<span class="gauge-value">{ id(int64(score)) }</span>
+		<figcaption class="muted small">{ caption }</figcaption>
+	</figure>
+}
+
+templ findingItem(platform string, f aso.Finding) {
+	<li class="finding">
+		<span class={ severityClass(f.Severity) }>{ f.Severity.String() }</span>
+		<div>
+			<span class="finding-field">{ fieldLabel(platform, f.Field) }</span>
+			<p>{ f.Message }</p>
+		</div>
+	</li>
+}
+
+templ fieldCard(f FieldUse, r aso.Report) {
+	<section class={ "card field-card", templ.KV("over", f.Over()) }>
+		<header class="field-head">
+			<h3>{ f.Label }</h3>
+			<span class="mono small">{ id(int64(f.Len)) }/{ id(int64(f.Limit)) }</span>
+		</header>
+		<div class="meter" aria-hidden="true">
+			<span class="used" data-pct={ pctString(f.Pct) }></span>
+			<span class="rest" data-pct={ pctString(100 - f.Pct) }></span>
+		</div>
+		switch {
+			case f.Value == "":
+				<p class="muted field-empty">Empty</p>
+			case f.Field == aso.FieldKeywords:
+				<div class="chips kw-chips">
+					for _, k := range r.Keywords {
+						<span class={ keywordClass(k) } title={ k.Detail }>{ k.Term }</span>
+					}
+				</div>
+				<ul class="legend kw-legend">
+					<li><span class="swatch kw-in_name"></span>in name/subtitle</li>
+					<li><span class="swatch kw-duplicate"></span>duplicate</li>
+					<li><span class="swatch kw-generic"></span>generic</li>
+				</ul>
+			case longText(f.Value):
+				<details class="field-text">
+					<summary><span class="field-preview">{ f.Value }</span><span class="btn ghost small">Show all</span></summary>
+					<p class="field-full">{ f.Value }</p>
+				</details>
+			default:
+				<p class="field-value">{ f.Value }</p>
+		}
+	</section>
+}

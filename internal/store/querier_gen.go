@@ -31,6 +31,7 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteExpiredSessions(ctx context.Context, expiresAt int64) (int64, error)
+	DeleteListings(ctx context.Context, appID int64) error
 	DeletePolicy(ctx context.Context, id int64) error
 	DeleteRole(ctx context.Context, id int64) error
 	DeleteSession(ctx context.Context, idHash string) error
@@ -47,12 +48,14 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	// Audit ---------------------------------------------------------------------
 	InsertAudit(ctx context.Context, arg InsertAuditParams) error
+	InsertListing(ctx context.Context, arg InsertListingParams) error
 	ListAllRolePermissions(ctx context.Context) ([]RolePermission, error)
 	ListAllUserRoles(ctx context.Context) ([]ListAllUserRolesRow, error)
 	// Apps ----------------------------------------------------------------------
 	ListApps(ctx context.Context) ([]App, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListEnabledPolicies(ctx context.Context) ([]Policy, error)
+	ListListings(ctx context.Context, appID int64) ([]Listing, error)
 	// Policies ------------------------------------------------------------------
 	ListPolicies(ctx context.Context) ([]Policy, error)
 	ListRolePermissions(ctx context.Context, roleID int64) ([]string, error)
@@ -65,6 +68,8 @@ type Querier interface {
 	// Apps from a source that were not seen in the sync that ran at sync_time.
 	MarkMissingAppsRemoved(ctx context.Context, arg MarkMissingAppsRemovedParams) (int64, error)
 	SetAppHidden(ctx context.Context, arg SetAppHiddenParams) error
+	SetAppListingError(ctx context.Context, arg SetAppListingErrorParams) error
+	SetAppListingResult(ctx context.Context, arg SetAppListingResultParams) error
 	SetPolicyEnabled(ctx context.Context, arg SetPolicyEnabledParams) error
 	SetStoreConnectionResult(ctx context.Context, arg SetStoreConnectionResultParams) error
 	SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) error

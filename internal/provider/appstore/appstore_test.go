@@ -142,3 +142,55 @@ func TestNewValidates(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchListingPrefersLiveAndMerges(t *testing.T) {
+	_, p8 := testKey(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/apps/123", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":{"type":"apps","id":"123","attributes":{"primaryLocale":"en-US"}}}`))
+	})
+	mux.HandleFunc("GET /v1/apps/123/appInfos", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[
+			{"type":"appInfos","id":"info-draft","attributes":{"state":"PREPARE_FOR_SUBMISSION"}},
+			{"type":"appInfos","id":"info-live","attributes":{"state":"READY_FOR_DISTRIBUTION","appStoreState":"READY_FOR_SALE"}}],"links":{}}`))
+	})
+	mux.HandleFunc("GET /v1/appInfos/info-live/appInfoLocalizations", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[
+			{"type":"appInfoLocalizations","id":"a","attributes":{"locale":"en-US","name":"Mealwise","subtitle":"Plan meals"}},
+			{"type":"appInfoLocalizations","id":"b","attributes":{"locale":"de-DE","name":"Mealwise DE","subtitle":"Essen planen"}}],"links":{}}`))
+	})
+	mux.HandleFunc("GET /v1/appInfos/info-draft/appInfoLocalizations", func(w http.ResponseWriter, r *http.Request) {
+		t.Error("draft app info should not be read")
+	})
+	mux.HandleFunc("GET /v1/apps/123/appStoreVersions", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("filter[platform]") != "IOS" {
+			t.Errorf("platform filter missing: %s", r.URL.RawQuery)
+		}
+		w.Write([]byte(`{"data":[
+			{"type":"appStoreVersions","id":"v2","attributes":{"versionString":"2.0","appVersionState":"PREPARE_FOR_SUBMISSION"}},
+			{"type":"appStoreVersions","id":"v1","attributes":{"versionString":"1.9","appVersionState":"READY_FOR_DISTRIBUTION"}}],"links":{}}`))
+	})
+	mux.HandleFunc("GET /v1/appStoreVersions/v1/appStoreVersionLocalizations", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"type":"appStoreVersionLocalizations","id":"x","attributes":{
+			"locale":"en-US","description":"Desc","keywords":"a,b","promotionalText":"Promo","whatsNew":"New"}}],"links":{}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c, _ := New(Credentials{IssuerID: "i", KeyID: "k", PrivateKey: p8})
+	c.BaseURL, c.HTTP = srv.URL, srv.Client()
+	l, err := c.FetchListing(t.Context(), provider.App{StoreID: "123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.DefaultLocale != "en-US" || l.Version != "1.9" || l.VersionState != "READY_FOR_DISTRIBUTION" {
+		t.Fatalf("listing meta %+v", l)
+	}
+	if len(l.Localizations) != 2 {
+		t.Fatalf("locales %+v", l.Localizations)
+	}
+	de, en := l.Localizations[0], l.Localizations[1]
+	if en.Title != "Mealwise" || en.Keywords != "a,b" || en.PromoText != "Promo" || de.Subtitle != "Essen planen" || de.Description != "" {
+		t.Fatalf("merge wrong: en=%+v de=%+v", en, de)
+	}
+}

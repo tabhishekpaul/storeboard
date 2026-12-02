@@ -14,6 +14,11 @@ type DashboardView struct {
 	ShowActivity bool
 	Now          time.Time
 	ChartJSON    string // {"x":[unix…],"y":[n…]} for uPlot
+
+	// Listing quality over apps the viewer may see.
+	ListingAvg     int
+	ListingChecked int
+	Lowest         []service.AppView // up to 3, lowest score first
 }
 
 var heatRowLabels = [service.HeatRows]string{"00h", "03h", "06h", "09h", "12h", "15h", "18h", "21h"}
@@ -135,12 +140,23 @@ templ Dashboard(p Page, d DashboardView) {
 			}
 			<section class="card policy-card">
 				<header class="card-head">
-					<h2>Access control</h2>
+					<h2>Listing quality</h2>
+					if d.ListingChecked > 0 {
+						<span class={ "score-pill " + ScoreClass(d.ListingAvg) }>{ ScoreWord(d.ListingAvg) }</span>
+					}
 				</header>
-				<p class="big-number">{ id(d.ActivePolicies) }</p>
-				<p class="muted">active ABAC { plural(d.ActivePolicies, "policy", "policies") }</p>
-				@Note("How it works:", "note") {
-					Roles grant permissions; policies allow or deny per request using user, app and request attributes. Admins are never locked out by a policy.
+				if d.ListingChecked == 0 {
+					<p class="muted">Listings are checked after a store account is connected and synced.</p>
+				} else {
+					@gauge(d.ListingAvg, "Average over "+id(int64(d.ListingChecked))+" "+plural(int64(d.ListingChecked), "app", "apps"))
+					<ul class="lowest">
+						for _, a := range d.Lowest {
+							<li>
+								<a href={ templ.SafeURL("/apps/" + id(a.ID)) }>{ a.Name }</a>
+								<span class={ "score-dot " + ScoreClass(int(a.ListingScore.Int64)) }>{ id(a.ListingScore.Int64) }</span>
+							</li>
+						}
+					</ul>
 				}
 			</section>
 		</div>
@@ -192,7 +208,7 @@ templ insightCard(p Page, d DashboardView) {
 			<p class="insight-text">Scope access with <em>ABAC policies</em>, e.g. let each team see only its own apps.</p>
 			<a href="/admin/policies" class="btn light">Write a policy</a>
 		} else {
-			<p class="insight-text">You're tracking <em>{ id(d.TotalApps()) } { plural(d.TotalApps(), "app", "apps") }</em> synced from your store accounts. Listing health, conversion and reviews come next.</p>
+			<p class="insight-text">You're tracking <em>{ id(d.TotalApps()) } { plural(d.TotalApps(), "app", "apps") }</em> synced from your store accounts. Open an app to see its listing score and what to fix.</p>
 		}
 		<div class="progress-dots" aria-hidden="true">
 			for i := range 10 {

@@ -26,6 +26,36 @@ type AppLister interface {
 	ListApps(ctx context.Context) ([]App, error)
 }
 
+// Localization is one locale of an app's live store listing.
+type Localization struct {
+	Locale      string
+	Title       string
+	Subtitle    string // iOS subtitle / Play short description
+	Description string
+	Keywords    string // iOS only
+	PromoText   string // iOS only
+	WhatsNew    string // iOS only
+}
+
+// AppListing is an app's live listing in every locale.
+type AppListing struct {
+	DefaultLocale string
+	Version       string // iOS version string the localizations belong to
+	VersionState  string // iOS version state, e.g. READY_FOR_DISTRIBUTION
+	Localizations []Localization
+}
+
+// ListingFetcher reads an app's own store listing.
+type ListingFetcher interface {
+	FetchListing(ctx context.Context, app App) (AppListing, error)
+}
+
+// Store is everything Storeboard reads from a store account.
+type Store interface {
+	AppLister
+	ListingFetcher
+}
+
 // DefaultHTTPClient is used when a client has no HTTP client set.
 var DefaultHTTPClient = &http.Client{Timeout: 30 * time.Second}
 

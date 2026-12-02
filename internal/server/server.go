@@ -106,6 +106,8 @@ func New(cfg config.Config, svc *service.Service, log *slog.Logger) *fiber.App {
 
 	auth.Get("/apps", s.appsList)
 	auth.Post("/apps/sync", s.appsSync)
+	auth.Get("/apps/:id<int>", s.appDetail)
+	auth.Post("/apps/:id<int>/listing/sync", s.listingSync)
 	auth.Get("/apps/:id<int>/row", s.appRow)
 	auth.Get("/apps/:id<int>/edit", s.appEdit)
 	auth.Post("/apps/:id<int>/attributes", s.appAttributes)

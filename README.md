@@ -8,7 +8,7 @@ Storeboard does not track chart ranks, keyword rankings against other apps, or c
 - **Access control:** multiple admins, roles (RBAC) and attribute-based policies (ABAC), with a policy simulator and an audit log.
 - **License:** [AGPL-3.0](LICENSE).
 
-> Status: early. Auth, users, roles, policies, the dashboard, and automatic app discovery from Google Play and App Store Connect work. Next: listing metadata, store funnel metrics (impressions, page views, conversion, search terms), ratings and reviews.
+> Status: early. Working: auth, users, roles, policies, the dashboard, automatic app discovery from Google Play and App Store Connect, and live listing metadata with a quality score and fix list per locale. Next: store funnel metrics (impressions, page views, conversion, search terms), then ratings and reviews.
 
 ## Quick start
 
@@ -40,10 +40,10 @@ Apps are never typed in. An admin opens **Admin → Integrations** and connects:
 
 | Store | What you need |
 |---|---|
-| **Google Play** | A Google Cloud service-account JSON key. Enable the *Google Play Developer Reporting API* in its project and invite the service account in Play Console → Users and permissions. |
+| **Google Play** | A Google Cloud service-account JSON key. Enable the *Google Play Developer Reporting API* and the *Google Play Android Developer API* in its project, and invite the service account in Play Console → Users and permissions. |
 | **App Store Connect** | An API key from Users and Access → Integrations → App Store Connect API (role Developer or higher): Issuer ID, Key ID and the `.p8` file. |
 
-Storeboard lists the apps each account can see and re-syncs every 6 hours (`sync.interval`), or on demand with **Sync now** or `storeboard sync`. Apps that disappear from an account are flagged, not deleted. Keys are encrypted at rest with AES-256-GCM. The encryption key comes from `STOREBOARD_SECRET_KEY` (base64, 32 bytes) or `data/secret.key`, which is created on first start; back it up together with the database.
+Storeboard lists the apps each account can see, fetches each app's live listing in every locale and scores it, and re-syncs every 6 hours (`sync.interval`), or on demand with **Sync now** or `storeboard sync`. Apps that disappear from an account are flagged, not deleted. Keys are encrypted at rest with AES-256-GCM. The encryption key comes from `STOREBOARD_SECRET_KEY` (base64, 32 bytes) or `data/secret.key`, which is created on first start; back it up together with the database.
 
 ## Access control
 

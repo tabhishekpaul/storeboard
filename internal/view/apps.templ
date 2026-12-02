@@ -55,7 +55,7 @@ templ AppsPage(p Page, d AppsData) {
 			<section class="card flush">
 				<table class="table">
 					<thead>
-						<tr><th>App</th><th>Platform</th><th>Source</th><th>Attributes</th><th>Status</th><th class="right"><span class="sr-only">Actions</span></th></tr>
+						<tr><th>App</th><th>Platform</th><th>Listing</th><th>Source</th><th>Attributes</th><th>Status</th><th class="right"><span class="sr-only">Actions</span></th></tr>
 					</thead>
 					<tbody>
 						for _, a := range d.Apps {
@@ -100,7 +100,7 @@ func appRowID(a AppRow) string { return "app-" + id(a.ID) }
 templ AppRowView(a AppRow) {
 	<tr id={ appRowID(a) } class={ templ.KV("dim", a.Hidden == 1 || a.Removed()) }>
 		<td>
-			<strong>{ a.Name }</strong>
+			<a href={ templ.SafeURL("/apps/" + id(a.ID)) } class="app-link"><strong>{ a.Name }</strong></a>
 			<div class="muted small mono">{ appSubtitle(a) }</div>
 		</td>
 		<td>
@@ -108,6 +108,15 @@ templ AppRowView(a AppRow) {
 				<span class="badge ios">iOS</span>
 			} else {
 				<span class="badge android">Android</span>
+			}
+		</td>
+		<td>
+			if a.ListingScore.Valid {
+				<a href={ templ.SafeURL("/apps/" + id(a.ID)) } class={ "score-dot " + ScoreClass(int(a.ListingScore.Int64)) } title="Listing score">{ id(a.ListingScore.Int64) }</a>
+			} else if a.ListingError != "" {
+				<span class="badge off" title={ a.ListingError }>Sync failed</span>
+			} else {
+				<span class="muted small">Not synced</span>
 			}
 		</td>
 		<td class="muted small">{ a.SourceLabel() }</td>
@@ -145,7 +154,7 @@ func appSubtitle(a AppRow) string {
 // AppEditRow is the inline attribute editor that replaces a row.
 templ AppEditRow(a AppRow, attrs, errMsg string) {
 	<tr id={ appRowID(a) } class="editing">
-		<td colspan="6">
+		<td colspan="7">
 			<form class="inline-edit" hx-post={ "/apps/" + id(a.ID) + "/attributes" } hx-target="closest tr" hx-swap="outerHTML">
 				<div class="inline-edit-head">
 					<strong>{ a.Name }</strong>

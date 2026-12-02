@@ -90,6 +90,8 @@ func (c *client) do(method, path string, form url.Values) (*http.Response, strin
 }
 
 func TestEndToEnd(t *testing.T) {
+	runBackground = func(f func()) { f() }
+	t.Cleanup(func() { runBackground = func(f func()) { go f() } })
 	app, svc := newApp(t)
 	admin := &client{t: t, app: app, cookies: map[string]string{}}
 
@@ -140,6 +142,23 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("synced apps = %d", len(apps))
 	}
 
+	// The connect flow also checked every listing.
+	_, body := admin.do("GET", "/apps/"+strconv.FormatInt(apps[0].ID, 10), nil)
+	for _, want := range []string{"Listing score", "What to improve", "keyword_spaces", "Keywords"} {
+		if want == "keyword_spaces" {
+			want = "spent on spaces around commas"
+		}
+		if !strings.Contains(body, want) {
+			t.Fatalf("listing page missing %q", want)
+		}
+	}
+	if _, body := admin.do("GET", "/apps", nil); !strings.Contains(body, `class="score-dot`) {
+		t.Fatal("apps list missing listing score")
+	}
+	if r := post(admin, "/apps/"+strconv.FormatInt(apps[0].ID, 10)+"/listing/sync", url.Values{}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("listing sync: %d", r.StatusCode)
+	}
+
 	// Set team attributes inline (htmx fragment endpoints).
 	for _, a := range apps {
 		team := map[string]string{"111111": "growth", "222222": "games"}[a.StoreID]
@@ -171,7 +190,7 @@ func TestEndToEnd(t *testing.T) {
 	if r, _ := ana.do("POST", "/login", url.Values{"email": {"ana@example.com"}, "password": {"analyst password 1"}}); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("login: %d", r.StatusCode)
 	}
-	_, body := ana.do("GET", "/api/v1/apps", nil)
+	_, body = ana.do("GET", "/api/v1/apps", nil)
 	var out struct {
 		Apps []struct {
 			Name string `json:"name"`
@@ -182,6 +201,12 @@ func TestEndToEnd(t *testing.T) {
 	}
 	if len(out.Apps) != 1 || out.Apps[0].Name != "Growth App" {
 		t.Fatalf("analyst apps = %+v", out.Apps)
+	}
+	for _, a := range apps {
+		want := map[string]int{"111111": http.StatusOK, "222222": http.StatusForbidden}[a.StoreID]
+		if r, _ := ana.do("GET", "/apps/"+strconv.FormatInt(a.ID, 10), nil); r.StatusCode != want {
+			t.Fatalf("analyst listing %s: %d, want %d", a.StoreID, r.StatusCode, want)
+		}
 	}
 	if r, _ := ana.do("GET", "/admin/users", nil); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("analyst admin access: %d", r.StatusCode)
@@ -215,13 +240,19 @@ func TestEndToEnd(t *testing.T) {
 type fakeLister []provider.App
 
 func (f fakeLister) ListApps(context.Context) ([]provider.App, error) { return f, nil }
+func (f fakeLister) FetchListing(_ context.Context, app provider.App) (provider.AppListing, error) {
+	return provider.AppListing{DefaultLocale: "en-US", Version: "1.0", Localizations: []provider.Localization{{
+		Locale: "en-US", Title: app.StoreID + " Planner", Subtitle: "Plan it", Keywords: "plan, meals,app",
+		Description: "Short.",
+	}}}, nil
+}
 
 type fakeStores struct{ apps []provider.App }
 
-func (f fakeStores) AppStore(appstore.Credentials) (provider.AppLister, error) {
+func (f fakeStores) AppStore(appstore.Credentials) (provider.Store, error) {
 	return fakeLister(f.apps), nil
 }
-func (f fakeStores) GooglePlay([]byte) (provider.AppLister, error) { return fakeLister(nil), nil }
+func (f fakeStores) GooglePlay([]byte) (provider.Store, error) { return fakeLister(nil), nil }
 
 func testP8(t *testing.T) string {
 	t.Helper()

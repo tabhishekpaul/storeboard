@@ -3,7 +3,7 @@
 //	storeboard serve   [-config data/config.json]
 //	storeboard migrate [-config data/config.json]
 //	storeboard user create -email a@b.c -name "A B" [-role admin] [-role viewer]  (password on stdin)
-//	storeboard sync    [-config data/config.json]   (sync apps from connected stores now)
+//	storeboard sync    [-config data/config.json]   (sync apps and listings from connected stores now)
 //	storeboard version
 package main
 
@@ -176,8 +176,11 @@ func cmdSync(args []string) error {
 	}
 	if len(results) == 0 && err == nil {
 		fmt.Println("No stores are connected. Connect them in Admin → Integrations.")
+		return nil
 	}
-	return err
+	n, lerr := e.svc.SyncAllListings(ctx, service.Actor{Email: "cli", System: true})
+	fmt.Printf("Listings checked: %d\n", n)
+	return errors.Join(err, lerr)
 }
 
 type multiFlag []string

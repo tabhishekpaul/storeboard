@@ -9,19 +9,24 @@ import (
 )
 
 type App struct {
-	ID         int64
-	Platform   string
-	StoreID    string
-	Name       string
-	Attributes string
-	CreatedBy  sql.NullInt64
-	CreatedAt  int64
-	Source     string
-	BundleID   string
-	ExternalID string
-	Hidden     int64
-	SyncedAt   sql.NullInt64
-	RemovedAt  sql.NullInt64
+	ID              int64
+	Platform        string
+	StoreID         string
+	Name            string
+	Attributes      string
+	CreatedBy       sql.NullInt64
+	CreatedAt       int64
+	Source          string
+	BundleID        string
+	ExternalID      string
+	Hidden          int64
+	SyncedAt        sql.NullInt64
+	RemovedAt       sql.NullInt64
+	DefaultLocale   string
+	LiveVersion     string
+	ListingSyncedAt sql.NullInt64
+	ListingError    string
+	ListingScore    sql.NullInt64
 }
 
 type AuditLog struct {
@@ -34,6 +39,18 @@ type AuditLog struct {
 	ResourceID   string
 	Ip           string
 	Details      string
+}
+
+type Listing struct {
+	AppID       int64
+	Locale      string
+	Title       string
+	Subtitle    string
+	Description string
+	Keywords    string
+	PromoText   string
+	WhatsNew    string
+	SyncedAt    int64
 }
 
 type Policy struct {

@@ -48,8 +48,14 @@ func Start(ctx context.Context, svc *service.Service, log *slog.Logger, syncEver
 			if err != nil {
 				log.Warn("store sync", "err", err)
 			}
+			n, err := svc.SyncAllListings(ctx, service.Actor{Email: "scheduler", System: true})
+			if err != nil {
+				log.Warn("listing sync", "synced", n, "err", err)
+			} else if n > 0 {
+				log.Info("listing sync", "synced", n)
+			}
 		}),
-		gocron.WithName("sync-apps"),
+		gocron.WithName("sync-apps-and-listings"),
 		gocron.WithSingletonMode(gocron.LimitModeReschedule),
 		gocron.WithStartAt(gocron.WithStartImmediately()),
 	)

@@ -54,7 +54,7 @@ func TestListAppsFlow(t *testing.T) {
 		cb, _ := provider.B64URL.DecodeString(parts[1])
 		var claims map[string]any
 		_ = json.Unmarshal(cb, &claims)
-		if claims["scope"] != ScopeReporting || claims["iss"] != "sb@proj.iam.gserviceaccount.com" {
+		if claims["scope"] != scopes || claims["iss"] != "sb@proj.iam.gserviceaccount.com" {
 			t.Errorf("claims %v", claims)
 		}
 		w.Write([]byte(`{"access_token":"ya29.test","expires_in":3599,"token_type":"Bearer"}`))
@@ -128,5 +128,74 @@ func TestParseServiceAccountRejects(t *testing.T) {
 	insecure, _ := serviceAccountJSON(t, "http://evil.example/token")
 	if _, err := New(insecure); err == nil {
 		t.Error("accepted non-https token_uri")
+	}
+}
+
+func TestFetchListingUsesTemporaryEdit(t *testing.T) {
+	var calls []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"access_token":"t","expires_in":3600}`))
+	})
+	const base = "/androidpublisher/v3/applications/com.ex.app/edits"
+	mux.HandleFunc("POST "+base, func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, "insert")
+		w.Write([]byte(`{"id":"e1","expiryTimeSeconds":"123"}`))
+	})
+	mux.HandleFunc("GET "+base+"/e1/details", func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, "details")
+		w.Write([]byte(`{"defaultLanguage":"en-US","contactEmail":"x@y.z"}`))
+	})
+	mux.HandleFunc("GET "+base+"/e1/listings", func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, "listings")
+		w.Write([]byte(`{"kind":"androidpublisher#listingsListResponse","listings":[
+			{"language":"en-US","title":"Ex App","shortDescription":"Short","fullDescription":"Full","video":""},
+			{"language":"de-DE","title":"Ex App DE","shortDescription":"Kurz","fullDescription":"Voll"}]}`))
+	})
+	mux.HandleFunc("DELETE "+base+"/e1", func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, "delete")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	saJSON, _ := serviceAccountJSON(t, "https://oauth2.googleapis.com/token")
+	c, _ := New(saJSON)
+	c.PublisherURL, c.TokenURL, c.HTTP = srv.URL, srv.URL+"/token", srv.Client()
+	l, err := c.FetchListing(t.Context(), provider.App{StoreID: "com.ex.app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.DefaultLocale != "en-US" || len(l.Localizations) != 2 || l.Localizations[1].Subtitle != "Kurz" {
+		t.Fatalf("listing %+v", l)
+	}
+	if strings.Join(calls, ",") != "insert,details,listings,delete" {
+		t.Fatalf("calls %v", calls)
+	}
+}
+
+func TestFetchListingDeletesEditOnError(t *testing.T) {
+	deleted := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"access_token":"t","expires_in":3600}`))
+	})
+	const base = "/androidpublisher/v3/applications/com.ex.app/edits"
+	mux.HandleFunc("POST "+base, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"id":"e9"}`)) })
+	mux.HandleFunc("GET "+base+"/e9/details", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"error":{"code":403,"message":"The caller does not have permission"}}`))
+	})
+	mux.HandleFunc("DELETE "+base+"/e9", func(w http.ResponseWriter, r *http.Request) { deleted = true })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	saJSON, _ := serviceAccountJSON(t, "https://oauth2.googleapis.com/token")
+	c, _ := New(saJSON)
+	c.PublisherURL, c.TokenURL, c.HTTP = srv.URL, srv.URL+"/token", srv.Client()
+	if _, err := c.FetchListing(t.Context(), provider.App{StoreID: "com.ex.app"}); err == nil {
+		t.Fatal("want error")
+	}
+	if !deleted {
+		t.Fatal("edit not deleted after error")
 	}
 }

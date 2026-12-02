@@ -20,6 +20,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -32,9 +33,14 @@ import (
 
 const (
 	DefaultReportingURL = "https://playdeveloperreporting.googleapis.com"
+	DefaultPublisherURL = "https://androidpublisher.googleapis.com"
 	DefaultTokenURL     = "https://oauth2.googleapis.com/token"
 	ScopeReporting      = "https://www.googleapis.com/auth/playdeveloperreporting"
+	ScopePublisher      = "https://www.googleapis.com/auth/androidpublisher"
 )
+
+// scopes requested for every token (space-separated).
+const scopes = ScopeReporting + " " + ScopePublisher
 
 // ServiceAccount is the subset of a Google service-account JSON key we use.
 type ServiceAccount struct {
@@ -82,6 +88,7 @@ type Client struct {
 	key *rsa.PrivateKey
 
 	ReportingURL string
+	PublisherURL string
 	TokenURL     string
 	HTTP         *http.Client
 	Now          func() time.Time
@@ -102,7 +109,7 @@ func New(serviceAccountJSON []byte) (*Client, error) {
 	}
 	return &Client{
 		sa: sa, key: key,
-		ReportingURL: DefaultReportingURL, TokenURL: sa.TokenURI,
+		ReportingURL: DefaultReportingURL, PublisherURL: DefaultPublisherURL, TokenURL: sa.TokenURI,
 		HTTP: provider.DefaultHTTPClient, Now: time.Now,
 	}, nil
 }
@@ -141,7 +148,7 @@ func (c *Client) Token(ctx context.Context) (string, error) {
 	}
 	assertion, err := provider.SignedJWT(
 		jwtHeader{Alg: "RS256", Typ: "JWT", Kid: c.sa.PrivateKeyID},
-		jwtClaims{Iss: c.sa.ClientEmail, Scope: ScopeReporting, Aud: c.TokenURL, Iat: now.Unix(), Exp: now.Add(time.Hour).Unix()},
+		jwtClaims{Iss: c.sa.ClientEmail, Scope: scopes, Aud: c.TokenURL, Iat: now.Unix(), Exp: now.Add(time.Hour).Unix()},
 		func(in []byte) ([]byte, error) {
 			sum := sha256.Sum256(in)
 			return rsa.SignPKCS1v15(rand.Reader, c.key, crypto.SHA256, sum[:])
@@ -212,7 +219,7 @@ func (c *Client) ListApps(ctx context.Context) ([]provider.App, error) {
 			q.Set("pageToken", pageToken)
 		}
 		var r searchResponse
-		if err := c.get(ctx, c.ReportingURL+"/v1beta1/apps:search?"+q.Encode(), &r); err != nil {
+		if err := c.do(ctx, http.MethodGet, c.ReportingURL+"/v1beta1/apps:search?"+q.Encode(), &r); err != nil {
 			return nil, err
 		}
 		for _, a := range r.Apps {
@@ -233,14 +240,23 @@ func (c *Client) ListApps(ctx context.Context) ([]provider.App, error) {
 	return out, nil
 }
 
-func (c *Client) get(ctx context.Context, u string, v any) error {
+// do sends an authenticated request. POST requests carry an empty JSON
+// object; v may be nil when the response body is not needed.
+func (c *Client) do(ctx context.Context, method, u string, v any) error {
 	tok, err := c.Token(ctx)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	var body io.Reader
+	if method == http.MethodPost {
+		body = strings.NewReader("{}")
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, body)
 	if err != nil {
 		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/json")
@@ -250,21 +266,80 @@ func (c *Client) get(ctx context.Context, u string, v any) error {
 		return fmt.Errorf("google play: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := provider.ReadBody(resp.Body)
+	respBody, err := provider.ReadBody(resp.Body)
 	if err != nil {
 		return err
 	}
 	if resp.StatusCode/100 != 2 {
 		msg := http.StatusText(resp.StatusCode)
 		var ge googleError
-		if json.Unmarshal(body, &ge, jsonx.Lenient) == nil && ge.Error.Message != "" {
+		if json.Unmarshal(respBody, &ge, jsonx.Lenient) == nil && ge.Error.Message != "" {
 			msg = ge.Error.Message
 		}
 		switch resp.StatusCode {
 		case http.StatusForbidden:
-			msg += " (enable the Google Play Developer Reporting API in the service account's Cloud project, and invite the account in Play Console → Users and permissions)"
+			msg += " (enable the Google Play Developer Reporting API and the Google Play Android Developer API in the service account's Cloud project, and invite the account in Play Console → Users and permissions)"
 		}
 		return &provider.APIError{Provider: "Google Play", Status: resp.StatusCode, Message: msg}
 	}
-	return json.Unmarshal(body, v, jsonx.Lenient)
+	if v == nil {
+		return nil
+	}
+	return json.Unmarshal(respBody, v, jsonx.Lenient)
+}
+
+type editResponse struct {
+	ID string `json:"id"`
+}
+
+type detailsResponse struct {
+	DefaultLanguage string `json:"defaultLanguage"`
+}
+
+type listingsResponse struct {
+	Listings []struct {
+		Language         string `json:"language"`
+		Title            string `json:"title"`
+		ShortDescription string `json:"shortDescription"`
+		FullDescription  string `json:"fullDescription"`
+	} `json:"listings"`
+}
+
+// FetchListing reads the store listing in every language. Google Play only
+// exposes listings inside an edit, so this opens a temporary edit, reads it
+// and deletes it without committing; nothing changes on the store.
+func (c *Client) FetchListing(ctx context.Context, app provider.App) (provider.AppListing, error) {
+	var out provider.AppListing
+	base := c.PublisherURL + "/androidpublisher/v3/applications/" + url.PathEscape(app.StoreID) + "/edits"
+	var edit editResponse
+	if err := c.do(ctx, http.MethodPost, base, &edit); err != nil {
+		return out, err
+	}
+	if edit.ID == "" {
+		return out, errors.New("google play: edit was not created")
+	}
+	editURL := base + "/" + url.PathEscape(edit.ID)
+	defer func() {
+		// Always discard the edit, even if the caller's context is done.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		_ = c.do(dctx, http.MethodDelete, editURL, nil)
+	}()
+
+	var d detailsResponse
+	if err := c.do(ctx, http.MethodGet, editURL+"/details", &d); err != nil {
+		return out, err
+	}
+	out.DefaultLocale = d.DefaultLanguage
+
+	var l listingsResponse
+	if err := c.do(ctx, http.MethodGet, editURL+"/listings", &l); err != nil {
+		return out, err
+	}
+	for _, x := range l.Listings {
+		out.Localizations = append(out.Localizations, provider.Localization{
+			Locale: x.Language, Title: x.Title, Subtitle: x.ShortDescription, Description: x.FullDescription,
+		})
+	}
+	return out, nil
 }

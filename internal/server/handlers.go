@@ -1,6 +1,8 @@
 package server
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"slices"
 	"strconv"
@@ -91,12 +93,30 @@ func (s *Server) dashboard(c fiber.Ctx) error {
 	for i, p := range d.Daily {
 		series.X[i], series.Y[i] = p.Day.Unix(), p.N
 	}
+	rows, err := s.appRows(c)
+	if err != nil {
+		return err
+	}
+	var checked []service.AppView
+	total := 0
+	for _, r := range rows {
+		if r.ListingScore.Valid && r.Hidden == 0 && !r.Removed() {
+			checked = append(checked, r.AppView)
+			total += int(r.ListingScore.Int64)
+		}
+	}
+	slices.SortStableFunc(checked, func(a, b service.AppView) int { return cmp.Compare(a.ListingScore.Int64, b.ListingScore.Int64) })
 	dv := view.DashboardView{
 		Dashboard:    d,
 		ShowUsers:    s.can(c, authz.UsersRead, authz.Resource{Type: authz.ResUser}),
 		ShowActivity: s.can(c, authz.AuditRead, authz.Resource{Type: authz.ResAudit}),
 		Now:          time.Now(),
 		ChartJSON:    jsonx.MustString(series),
+	}
+	if len(checked) > 0 {
+		dv.ListingChecked = len(checked)
+		dv.ListingAvg = total / len(checked)
+		dv.Lowest = checked[:min(3, len(checked))]
 	}
 	return render(c, fiber.StatusOK, view.Dashboard(s.page(c, "Overview", "overview"), dv))
 }
@@ -223,6 +243,65 @@ func (s *Server) setAppHidden(c fiber.Ctx, hidden bool) error {
 	return s.appRow(c)
 }
 
+func (s *Server) appDetail(c fiber.Ctx) error {
+	app, err := s.svc.GetApp(c.Context(), paramID(c))
+	if err != nil {
+		return err
+	}
+	res := app.Resource()
+	if err := s.authorize(c, authz.AppsRead, res); err != nil {
+		return err
+	}
+	canEdit := s.can(c, authz.AppsUpdate, res)
+	if app.Hidden == 1 && !canEdit {
+		return fiber.ErrNotFound
+	}
+	v, err := s.svc.Listing(c.Context(), app.ID)
+	if err != nil {
+		return err
+	}
+	d := view.ListingPageData{ListingView: v, Selected: v.Locale(c.Query("locale")), CanSync: canEdit}
+	return render(c, fiber.StatusOK, view.ListingPage(s.page(c, app.Name, "apps"), d, time.Now()))
+}
+
+func (s *Server) listingSync(c fiber.Ctx) error {
+	row, err := s.editableApp(c)
+	if err != nil {
+		return err
+	}
+	back := "/apps/" + strconv.FormatInt(row.ID, 10)
+	v, err := s.svc.SyncListing(c.Context(), s.actor(c), row.ID)
+	if err != nil {
+		msg := userMessage(err)
+		if msg == "" {
+			return err
+		}
+		s.setFlash(c, msg)
+		return redirect(c, back)
+	}
+	s.setFlash(c, "Listing synced: "+strconv.Itoa(len(v.Listings))+" locale(s), score "+strconv.Itoa(v.Score)+".")
+	return redirect(c, back)
+}
+
+// runBackground starts work that must not block a request. Tests replace
+// it to run synchronously.
+var runBackground = func(f func()) { go f() }
+
+// syncListingsInBackground re-checks every listing without blocking the
+// request; results land on each app and in the audit log.
+func (s *Server) syncListingsInBackground(a service.Actor) {
+	runBackground(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		n, err := s.svc.SyncAllListings(ctx, a)
+		if err != nil {
+			s.log.Warn("listing sync", "synced", n, "err", err)
+			return
+		}
+		s.log.Info("listing sync", "synced", n)
+	})
+}
+
 func (s *Server) appsSync(c fiber.Ctx) error {
 	if err := s.authorize(c, authz.SettingsManage, authz.Resource{Type: authz.ResSettings}); err != nil {
 		return err
@@ -234,6 +313,10 @@ func (s *Server) appsSync(c fiber.Ctx) error {
 	}
 	if err != nil {
 		parts = append(parts, err.Error())
+	}
+	if len(results) > 0 {
+		s.syncListingsInBackground(s.actor(c))
+		parts = append(parts, "Listings are being checked in the background.")
 	}
 	if len(parts) == 0 {
 		parts = append(parts, "No stores are connected.")
@@ -291,7 +374,8 @@ func (s *Server) integrationConnect(c fiber.Ctx) error {
 	case err != nil:
 		return err
 	default:
-		s.setFlash(c, "Connected. "+res.Summary())
+		s.syncListingsInBackground(s.actor(c))
+		s.setFlash(c, "Connected. "+res.Summary()+" Listings are being checked in the background.")
 	}
 	return redirect(c, "/admin/integrations")
 }
@@ -308,7 +392,8 @@ func (s *Server) integrationSync(c fiber.Ctx) error {
 		}
 		s.setFlash(c, msg)
 	} else {
-		s.setFlash(c, res.Summary())
+		s.syncListingsInBackground(s.actor(c))
+		s.setFlash(c, res.Summary()+" Listings are being checked in the background.")
 	}
 	return redirect(c, "/admin/integrations")
 }

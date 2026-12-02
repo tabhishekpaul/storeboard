@@ -277,7 +277,7 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID int64) error {
 }
 
 const getApp = `-- name: GetApp :one
-SELECT id, platform, store_id, name, attributes, created_by, created_at, source, bundle_id, external_id, hidden, synced_at, removed_at FROM apps WHERE id = ?
+SELECT id, platform, store_id, name, attributes, created_by, created_at, source, bundle_id, external_id, hidden, synced_at, removed_at, default_locale, live_version, listing_synced_at, listing_error, listing_score FROM apps WHERE id = ?
 `
 
 func (q *Queries) GetApp(ctx context.Context, id int64) (App, error) {
@@ -297,6 +297,11 @@ func (q *Queries) GetApp(ctx context.Context, id int64) (App, error) {
 		&i.Hidden,
 		&i.SyncedAt,
 		&i.RemovedAt,
+		&i.DefaultLocale,
+		&i.LiveVersion,
+		&i.ListingSyncedAt,
+		&i.ListingError,
+		&i.ListingScore,
 	)
 	return i, err
 }
@@ -402,7 +407,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 
 const listApps = `-- name: ListApps :many
 
-SELECT id, platform, store_id, name, attributes, created_by, created_at, source, bundle_id, external_id, hidden, synced_at, removed_at FROM apps ORDER BY removed_at IS NOT NULL, name COLLATE NOCASE
+SELECT id, platform, store_id, name, attributes, created_by, created_at, source, bundle_id, external_id, hidden, synced_at, removed_at, default_locale, live_version, listing_synced_at, listing_error, listing_score FROM apps ORDER BY removed_at IS NOT NULL, name COLLATE NOCASE
 `
 
 // Apps ----------------------------------------------------------------------
@@ -429,6 +434,11 @@ func (q *Queries) ListApps(ctx context.Context) ([]App, error) {
 			&i.Hidden,
 			&i.SyncedAt,
 			&i.RemovedAt,
+			&i.DefaultLocale,
+			&i.LiveVersion,
+			&i.ListingSyncedAt,
+			&i.ListingError,
+			&i.ListingScore,
 		); err != nil {
 			return nil, err
 		}
@@ -750,7 +760,7 @@ ON CONFLICT (platform, store_id) DO UPDATE SET
     source      = excluded.source,
     synced_at   = excluded.synced_at,
     removed_at  = NULL
-RETURNING id, platform, store_id, name, attributes, created_by, created_at, source, bundle_id, external_id, hidden, synced_at, removed_at
+RETURNING id, platform, store_id, name, attributes, created_by, created_at, source, bundle_id, external_id, hidden, synced_at, removed_at, default_locale, live_version, listing_synced_at, listing_error, listing_score
 `
 
 type UpsertSyncedAppParams struct {
@@ -788,6 +798,11 @@ func (q *Queries) UpsertSyncedApp(ctx context.Context, arg UpsertSyncedAppParams
 		&i.Hidden,
 		&i.SyncedAt,
 		&i.RemovedAt,
+		&i.DefaultLocale,
+		&i.LiveVersion,
+		&i.ListingSyncedAt,
+		&i.ListingError,
+		&i.ListingScore,
 	)
 	return i, err
 }

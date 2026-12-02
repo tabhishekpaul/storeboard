@@ -576,7 +576,7 @@ func playForm(p Page) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<button type=\"submit\" class=\"btn primary\">Save and sync</button><ol class=\"steps\"><li>In Google Cloud, create a service account and download a JSON key.</li><li>Enable the <strong>Google Play Developer Reporting API</strong> in that Cloud project.</li><li>In Play Console → Users and permissions, invite the service account's email and give it access to your apps.</li><li>Paste the JSON key above.</li></ol></form>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<button type=\"submit\" class=\"btn primary\">Save and sync</button><ol class=\"steps\"><li>In Google Cloud, create a service account and download a JSON key.</li><li>Enable the <strong>Google Play Developer Reporting API</strong> and the <strong>Google Play Android Developer API</strong> in that Cloud project.</li><li>In Play Console → Users and permissions, invite the service account's email and give it access to your apps.</li><li>Paste the JSON key above.</li></ol></form>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

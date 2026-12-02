@@ -67,17 +67,17 @@ func (e *SyncError) Unwrap() error { return e.Err }
 // StoreFactory builds store API clients from stored credentials. Tests
 // replace it with fakes.
 type StoreFactory interface {
-	AppStore(c appstore.Credentials) (provider.AppLister, error)
-	GooglePlay(serviceAccountJSON []byte) (provider.AppLister, error)
+	AppStore(c appstore.Credentials) (provider.Store, error)
+	GooglePlay(serviceAccountJSON []byte) (provider.Store, error)
 }
 
 // DefaultStores talks to the real Apple and Google APIs.
 type DefaultStores struct{}
 
-func (DefaultStores) AppStore(c appstore.Credentials) (provider.AppLister, error) {
+func (DefaultStores) AppStore(c appstore.Credentials) (provider.Store, error) {
 	return appstore.New(c)
 }
-func (DefaultStores) GooglePlay(sa []byte) (provider.AppLister, error) { return googleplay.New(sa) }
+func (DefaultStores) GooglePlay(sa []byte) (provider.Store, error) { return googleplay.New(sa) }
 
 // syncMu serializes syncs (scheduler vs. "Sync now").
 var syncMu sync.Mutex
@@ -213,7 +213,7 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-func (s *Service) lister(conn store.StoreConnection) (provider.AppLister, error) {
+func (s *Service) storeClient(conn store.StoreConnection) (provider.Store, error) {
 	if s.Secrets == nil {
 		return nil, ErrNoSecrets
 	}
@@ -263,7 +263,7 @@ func (s *Service) SyncProvider(ctx context.Context, a Actor, p string) (SyncResu
 		return res, &SyncError{Provider: p, Err: err}
 	}
 
-	lister, err := s.lister(conn)
+	lister, err := s.storeClient(conn)
 	if err != nil {
 		return fail(err)
 	}
