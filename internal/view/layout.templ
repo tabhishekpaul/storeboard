@@ -10,7 +10,8 @@ templ Layout(p Page) {
 			<meta name="htmx-config" content={ HTMXConfig }/>
 			<title>{ p.Title } · Storeboard</title>
 			<link rel="icon" href={ Asset("icon.svg") } type="image/svg+xml"/>
-			<link rel="preload" href={ Asset("vendor/inter-latin-wght.woff2") } as="font" type="font/woff2" crossorigin/>
+			<link rel="preload" href={ Asset("vendor/poppins-latin-400.woff2") } as="font" type="font/woff2" crossorigin/>
+			<link rel="preload" href={ Asset("vendor/poppins-latin-300.woff2") } as="font" type="font/woff2" crossorigin/>
 			<link rel="stylesheet" href={ Asset("vendor/uplot.min.css") }/>
 			<link rel="stylesheet" href={ Asset("css/app.css") }/>
 			<script src={ Asset("vendor/htmx.min.js") } defer></script>

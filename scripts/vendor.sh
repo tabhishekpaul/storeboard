@@ -12,7 +12,7 @@ set -euo pipefail
 HTMX=2.0.11
 ALPINE=3.17.6
 UPLOT=1.6.32
-INTER=5.3.0
+POPPINS=5.3.0
 
 CDN=https://cdn.jsdelivr.net/npm
 DEST="$(cd "$(dirname "$0")/.." && pwd)/web/static/vendor"
@@ -22,7 +22,10 @@ FILES=(
   "alpine-csp.min.js            $CDN/@alpinejs/csp@$ALPINE/dist/cdn.min.js"
   "uplot.min.js                 $CDN/uplot@$UPLOT/dist/uPlot.iife.min.js"
   "uplot.min.css                $CDN/uplot@$UPLOT/dist/uPlot.min.css"
-  "inter-latin-wght.woff2       $CDN/@fontsource-variable/inter@$INTER/files/inter-latin-wght-normal.woff2"
+  "poppins-latin-300.woff2       $CDN/@fontsource/poppins@$POPPINS/files/poppins-latin-300-normal.woff2"
+  "poppins-latin-400.woff2       $CDN/@fontsource/poppins@$POPPINS/files/poppins-latin-400-normal.woff2"
+  "poppins-latin-500.woff2       $CDN/@fontsource/poppins@$POPPINS/files/poppins-latin-500-normal.woff2"
+  "poppins-latin-600.woff2       $CDN/@fontsource/poppins@$POPPINS/files/poppins-latin-600-normal.woff2"
 )
 
 mkdir -p "$DEST"

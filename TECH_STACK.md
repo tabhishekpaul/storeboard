@@ -29,7 +29,7 @@ AppRankly runs Node/Express on the backend and a React/Vite/Tailwind SPA on the 
 | Interactivity | [htmx](https://htmx.org) | **2.0.x** | Partial page updates, polling, SSE, and boosted navigation |
 | Client state | [Alpine.js](https://alpinejs.dev) | **3.17.x** (CSP build) | Small reactive sprinkles; components are registered in `app.js` so the CSP can stay strict |
 | Charts | [uPlot](https://github.com/leeoniya/uPlot) | 1.6.x | About 50 KB and very fast for time series (ranks, installs, ratings) |
-| Font | Inter (variable, self-hosted woff2) | 5.3.x | Served from the binary; no Google Fonts request |
+| Font | Poppins (self-hosted woff2, weights 300–600) | 5.3.x | Served from the binary; no Google Fonts request |
 | CSS | Hand-written modern CSS | n/a | Custom properties, native nesting, container queries, and dark mode, with no build step |
 | Database | SQLite via [`modernc.org/sqlite`](https://gitlab.com/cznic/sqlite) | v1.64.x | Pure-Go driver, so the build needs no CGO. Runs in WAL mode |
 | SQL codegen | [sqlc](https://sqlc.dev) | v1.31.x (dev tool only) | Type-safe query code generated from plain `.sql` files, with no ORM |
@@ -161,7 +161,7 @@ storeboard/
 │   ├── static/
 │   │   ├── css/app.css
 │   │   ├── js/app.js        # tiny glue: uPlot init, htmx config
-│   │   └── vendor/          # htmx, alpine (csp), uplot, inter font: pinned + checksummed
+│   │   └── vendor/          # htmx, alpine (csp), uplot, poppins font: pinned + checksummed
 │   └── embed.go             # //go:embed static
 ├── config/example.config.json
 ├── Dockerfile
@@ -176,7 +176,7 @@ storeboard/
 ## 7. Frontend details
 
 - **No npm.** `scripts/vendor.sh` downloads exact versions of the vendored JS files and checks them against a committed `SHA256SUMS`. Updating a library is a one-line change plus a re-run of the script.
-- **Library versions:** htmx `2.0.11`, Alpine.js `3.17.6` (CSP build), uPlot `1.6.32`, Inter `5.3.0`.
+- **Library versions:** htmx `2.0.11`, Alpine.js `3.17.6` (CSP build), uPlot `1.6.32`, Poppins `5.3.0` (@fontsource).
 - **No CDN at runtime.** Everything is served from the embedded FS with `Cache-Control: immutable` and content-hashed filenames, so self-hosted installs make no third-party requests.
 - **CSS:** one hand-written stylesheet, using design tokens as custom properties, `prefers-color-scheme` dark mode, and native nesting. Tailwind can be added later through its standalone binary, but it is not part of the plan.
 - **Charts:** a handler encodes the series with json/v2 into a `data-series` attribute and an Alpine component hands it to uPlot. No extra round trip, and no inline script for the CSP to allow.

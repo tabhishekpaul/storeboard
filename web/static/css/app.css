@@ -1,9 +1,27 @@
 /* Storeboard — dark card dashboard. No build step: plain CSS with nesting. */
 
 @font-face {
-  font-family: "Inter";
-  src: url("../vendor/inter-latin-wght.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "Poppins";
+  src: url("../vendor/poppins-latin-300.woff2") format("woff2");
+  font-weight: 300;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Poppins";
+  src: url("../vendor/poppins-latin-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Poppins";
+  src: url("../vendor/poppins-latin-500.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Poppins";
+  src: url("../vendor/poppins-latin-600.woff2") format("woff2");
+  font-weight: 600;
   font-display: swap;
 }
 
@@ -36,7 +54,7 @@
   --radius-sm: 14px;
   --gap: 16px;
   --ring: 0 0 0 3px rgb(139 92 255 / 0.28);
-  --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font: "Poppins", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 }
 
@@ -49,8 +67,7 @@ body {
     radial-gradient(1200px 500px at 50% -200px, rgb(139 92 255 / 0.10), transparent 70%),
     var(--bg);
   color: var(--text);
-  font: 15px/1.5 var(--font);
-  font-feature-settings: "cv11", "ss03";
+  font: 14.5px/1.55 var(--font);
   -webkit-font-smoothing: antialiased;
 }
 h1, h2, h3, p { margin: 0; }
@@ -137,7 +154,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 .page-header {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
   margin: 26px 4px 22px;
-  h1 { font-size: 30px; font-weight: 450; letter-spacing: -0.025em; }
+  h1 { font-size: 30px; font-weight: 400; letter-spacing: -0.025em; }
   p { margin-top: 4px; }
 }
 .page-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
@@ -289,12 +306,12 @@ input[type=checkbox] { accent-color: var(--violet); width: 16px; height: 16px; m
 .card-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   margin-bottom: 18px;
-  h2 { font-size: 19px; font-weight: 450; letter-spacing: -0.015em; }
+  h2 { font-size: 19px; font-weight: 400; letter-spacing: -0.015em; }
 }
 .big-number {
-  font-size: clamp(44px, 4.2vw, 64px);
-  font-weight: 400;
-  letter-spacing: -0.045em;
+  font-size: clamp(42px, 4vw, 60px);
+  font-weight: 300;
+  letter-spacing: -0.04em;
   line-height: 1;
 }
 .note {
@@ -484,7 +501,7 @@ pre.code {
   border: 1px solid var(--line);
   border-radius: 28px;
   box-shadow: 0 40px 120px -40px rgb(0 0 0 / 0.9);
-  h1 { font-size: 28px; font-weight: 450; letter-spacing: -0.025em; }
+  h1 { font-size: 28px; font-weight: 400; letter-spacing: -0.025em; }
   > p { margin: 6px 0 26px; }
 }
 .auth-brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; margin-bottom: 30px; }

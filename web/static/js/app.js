@@ -43,7 +43,7 @@ const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numer
 function chartOptions(el) {
   const axis = {
     stroke: "#8e8e98",
-    font: "12px Inter, system-ui, sans-serif",
+    font: "12px Poppins, system-ui, sans-serif",
     ticks: { show: false },
   };
   return {
