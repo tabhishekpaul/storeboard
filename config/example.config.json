@@ -1,0 +1,18 @@
+{
+  "server": {
+    "addr": ":3000",
+    "trusted_proxies": []
+  },
+  "database": {
+    "path": "data/storeboard.db"
+  },
+  "auth": {
+    "session_ttl": "168h",
+    "secure_cookies": false,
+    "login_rate_limit": 10
+  },
+  "log": {
+    "level": "info",
+    "format": "text"
+  }
+}

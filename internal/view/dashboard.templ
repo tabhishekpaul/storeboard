@@ -1,0 +1,220 @@
+package view
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/tabhishekpaul/storeboard/internal/service"
+)
+
+// DashboardView adds per-user visibility flags to the dashboard data.
+type DashboardView struct {
+	*service.Dashboard
+	ShowUsers    bool
+	ShowActivity bool
+	Now          time.Time
+	ChartJSON    string // {"x":[unix…],"y":[n…]} for uPlot
+}
+
+var heatRowLabels = [service.HeatRows]string{"00h", "03h", "06h", "09h", "12h", "15h", "18h", "21h"}
+var weekdays = [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+
+func heatClass(d DashboardView, row, dow int) string {
+	return fmt.Sprintf("heat-cell l%d", d.HeatLevel(row, dow))
+}
+
+func heatTitle(d DashboardView, row, dow int) string {
+	return fmt.Sprintf("%s %s–%02d:59 · %d events", weekdays[dow], heatRowLabels[row], row*3+2, d.Heat[row][dow])
+}
+
+templ Dashboard(p Page, d DashboardView) {
+	@Layout(p) {
+		@PageHeader("Overview", "Your workspace at a glance.") {
+			<span class="date-pill">
+				@icon("clock")
+				Last { id(service.DailyDays) } days · UTC
+			</span>
+			if p.Can("apps:create", "app") {
+				<a href="/apps#add" class="btn primary">
+					Track an app
+					@icon("arrow")
+				</a>
+			}
+		}
+		<div class="dash-grid">
+			<div class="stat-row">
+				@statCard("Tracked apps", "apps", "/apps", compact(d.TotalApps())) {
+					<span class="split-pill">{ id(d.AppsIOS) } iOS · { id(d.AppsAndroid) } Android</span>
+				}
+				if d.ShowUsers {
+					@statCard("Team members", "users", "/admin/users", compact(d.Users)) {
+					}
+				} else {
+					@statCard("Active policies", "policy", "", compact(d.ActivePolicies)) {
+					}
+				}
+				if d.ShowActivity {
+					@statCard("Events · 7 days", "pulse", "/admin/audit", compact(d.Events7d)) {
+						@delta(d.EventsDeltaPct())
+					}
+				} else {
+					@statCard("Platforms", "overview", "", id(boolCount(d.AppsIOS > 0, d.AppsAndroid > 0))) {
+					}
+				}
+			</div>
+			if d.ShowActivity {
+				<section class="card chart-card">
+					<header class="card-head">
+						<h2>Workspace activity</h2>
+						<span class="muted small">Events per day</span>
+					</header>
+					<div class="chart" x-data="lineChart" data-series={ d.ChartJSON } role="img" aria-label="Line chart of workspace events per day"></div>
+				</section>
+				<section class="card heat-card">
+					<header class="card-head">
+						<h2>Activity heatmap</h2>
+					</header>
+					<ul class="legend">
+						<li><span class="swatch l0"></span>none</li>
+						<li><span class="swatch l1"></span>low</li>
+						<li><span class="swatch l2"></span>medium</li>
+						<li><span class="swatch l3"></span>high</li>
+					</ul>
+					<div class="heatmap" role="table" aria-label="Events by weekday and hour, last 4 weeks">
+						for row := range service.HeatRows {
+							<div class="heat-row" role="row">
+								<span class="heat-label" role="rowheader">{ heatRowLabels[row] }</span>
+								for dow := range 7 {
+									<span class={ heatClass(d, row, dow) } role="cell" title={ heatTitle(d, row, dow) }></span>
+								}
+							</div>
+						}
+						<div class="heat-row heat-foot" aria-hidden="true">
+							<span class="heat-label"></span>
+							for _, w := range weekdays {
+								<span>{ w }</span>
+							}
+						</div>
+					</div>
+					<div class="split">
+						<div class="split-bar">
+							<span class="seg night" data-pct={ id(int64(d.NightPct)) }></span>
+							<span class="seg day" data-pct={ id(int64(d.DayPct)) }></span>
+							<span class="seg evening" data-pct={ id(int64(d.EveningPct)) }></span>
+						</div>
+						<dl class="split-stats">
+							<div><dt>{ id(int64(d.NightPct)) }%</dt><dd title="00:00–07:59 UTC">Night</dd></div>
+							<div><dt>{ id(int64(d.DayPct)) }%</dt><dd title="08:00–15:59 UTC">Day</dd></div>
+							<div><dt>{ id(int64(d.EveningPct)) }%</dt><dd title="16:00–23:59 UTC">Evening</dd></div>
+						</dl>
+					</div>
+				</section>
+			}
+			@insightCard(p, d)
+			if d.ShowActivity {
+				<section class="card recent-card">
+					<header class="card-head">
+						<h2>Recent activity</h2>
+						<a href="/admin/audit" class="icon-btn" aria-label="Open audit log">
+							@icon("arrow")
+						</a>
+					</header>
+					<ul class="timeline">
+						for _, e := range d.Recent {
+							<li>
+								<span class="dot"></span>
+								<div>
+									<strong>{ e.Action }</strong>
+									<span class="muted">{ e.ActorEmail }</span>
+								</div>
+								<time class="muted small" datetime={ time.Unix(e.At, 0).UTC().Format(time.RFC3339) }>{ ago(e.At, d.Now) }</time>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+			<section class="card policy-card">
+				<header class="card-head">
+					<h2>Access control</h2>
+				</header>
+				<p class="big-number">{ id(d.ActivePolicies) }</p>
+				<p class="muted">active ABAC { plural(d.ActivePolicies, "policy", "policies") }</p>
+				@Note("How it works:", "note") {
+					Roles grant permissions; policies allow or deny per request using user, app and request attributes. Admins are never locked out by a policy.
+				}
+			</section>
+		</div>
+	}
+}
+
+templ statCard(label, iconName, href, value string) {
+	<section class="card stat">
+		<header class="stat-head">
+			<span class="stat-label">
+				@icon(iconName)
+				{ label }
+			</span>
+			if href != "" {
+				<a href={ templ.SafeURL(href) } class="icon-btn" aria-label={ "Open " + label }>
+					@icon("arrow")
+				</a>
+			}
+		</header>
+		<div class="stat-value">
+			<span class="big-number">{ value }</span>
+			{ children... }
+		</div>
+	</section>
+}
+
+templ delta(pct int, ok bool) {
+	if ok {
+		if pct >= 0 {
+			<span class="delta up">▲ +{ id(int64(pct)) }%</span>
+		} else {
+			<span class="delta down">▼ { id(int64(pct)) }%</span>
+		}
+	}
+}
+
+templ insightCard(p Page, d DashboardView) {
+	<section class="card insight">
+		<span class="pill-label">
+			@icon("spark")
+			Next step
+		</span>
+		if d.TotalApps() == 0 {
+			<p class="insight-text">Track your <em>first app</em> to start collecting ranks, ratings and reviews.</p>
+			if p.Can("apps:create", "app") {
+				<a href="/apps#add" class="btn light">Add an app</a>
+			}
+		} else if d.ActivePolicies == 0 && p.Can("policies:manage", "policy") {
+			<p class="insight-text">Scope access with <em>ABAC policies</em>, e.g. let each team see only its own apps.</p>
+			<a href="/admin/policies" class="btn light">Write a policy</a>
+		} else {
+			<p class="insight-text">You're tracking <em>{ id(d.TotalApps()) } { plural(d.TotalApps(), "app", "apps") }</em>. Store sync jobs arrive in the next milestone.</p>
+		}
+		<div class="progress-dots" aria-hidden="true">
+			for i := range 10 {
+				<span class={ templ.KV("on", int64(i) < min(d.TotalApps()+1, 10)) }></span>
+			}
+		</div>
+	</section>
+}
+
+func plural(n int64, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+func boolCount(bs ...bool) int64 {
+	var n int64
+	for _, b := range bs {
+		if b {
+			n++
+		}
+	}
+	return n
+}

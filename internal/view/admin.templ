@@ -1,0 +1,533 @@
+package view
+
+import (
+	"github.com/tabhishekpaul/storeboard/internal/authz"
+	"github.com/tabhishekpaul/storeboard/internal/service"
+	"github.com/tabhishekpaul/storeboard/internal/store"
+)
+
+// ---------------------------------------------------------------- Users
+
+// UserForm holds sticky values for the create/edit user forms.
+type UserForm struct {
+	Email, Name, Attrs string
+	Roles              []string
+}
+
+templ UsersPage(p Page, users []service.UserView, roles []service.RoleView, canManage bool, f UserForm) {
+	@Layout(p) {
+		@PageHeader("Users", "Everyone with access to this workspace. Several people can hold the admin role.") {
+		}
+		@AdminNav(p)
+		<div class="admin-grid">
+			<section class="card flush">
+				<table class="table">
+					<thead>
+						<tr><th>User</th><th>Roles</th><th>Attributes</th><th>Last sign-in</th><th>Status</th><th class="right"><span class="sr-only">Actions</span></th></tr>
+					</thead>
+					<tbody>
+						for _, u := range users {
+							<tr>
+								<td>
+									<strong>{ u.Name }</strong>
+									<div class="muted small">{ u.Email }</div>
+								</td>
+								<td>
+									<span class="chips">
+										for _, r := range u.Roles {
+											<span class={ "chip", templ.KV("accent", r == "admin") }>{ r }</span>
+										}
+									</span>
+								</td>
+								<td>@attrChips(u.Attrs)</td>
+								<td class="muted small">{ unix(u.LastLoginAt.Int64) }</td>
+								<td>
+									if u.Disabled == 1 {
+										<span class="badge off">Disabled</span>
+									} else {
+										<span class="badge on">Active</span>
+									}
+								</td>
+								<td class="right">
+									if canManage {
+										<a href={ templ.SafeURL("/admin/users/" + id(u.ID)) } class="btn ghost small">Edit</a>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</section>
+			if canManage {
+				<section class="card form-card">
+					<header class="card-head"><h2>Add a user</h2></header>
+					<form method="post" action="/admin/users" class="stack" hx-boost="false">
+						@CSRFField(p)
+						@userFields(p, f, roles, true)
+						<button type="submit" class="btn primary block">Create user</button>
+					</form>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ userFields(p Page, f UserForm, roles []service.RoleView, create bool) {
+	<label class="field">
+		<span>Name</span>
+		<input name="name" value={ f.Name } required/>
+		@FieldError(p, "name")
+	</label>
+	if create {
+		<label class="field">
+			<span>Email</span>
+			<input type="email" name="email" value={ f.Email } required/>
+			@FieldError(p, "email")
+		</label>
+		<label class="field">
+			<span>Initial password</span>
+			<input type="password" name="password" minlength="12" autocomplete="new-password" required/>
+			@FieldError(p, "password")
+		</label>
+	}
+	<fieldset class="field">
+		<legend>Roles</legend>
+		<div class="check-grid">
+			for _, r := range roles {
+				<label class="check">
+					<input type="checkbox" name="roles" value={ r.Name } checked?={ has(f.Roles, r.Name) }/>
+					<span>
+						<strong>{ r.Name }</strong>
+						<small class="muted">{ r.Description }</small>
+					</span>
+				</label>
+			}
+		</div>
+		@FieldError(p, "roles")
+	</fieldset>
+	<label class="field">
+		<span>Attributes <small class="muted">JSON object for ABAC, e.g. team, region</small></span>
+		<textarea name="attributes" rows="3" class="mono" placeholder={ `{"team":"growth"}` }>{ f.Attrs }</textarea>
+		@FieldError(p, "attributes")
+	</label>
+	@FieldError(p, "form")
+}
+
+templ UserEditPage(p Page, u service.UserView, roles []service.RoleView, f UserForm, isSelf bool) {
+	@Layout(p) {
+		@PageHeader(u.Name, u.Email) {
+			<a href="/admin/users" class="btn ghost">Back to users</a>
+		}
+		@AdminNav(p)
+		<div class="admin-grid">
+			<section class="card form-card">
+				<header class="card-head"><h2>Profile & access</h2></header>
+				<form method="post" action={ templ.SafeURL("/admin/users/" + id(u.ID)) } class="stack" hx-boost="false">
+					@CSRFField(p)
+					@userFields(p, f, roles, false)
+					<button type="submit" class="btn primary">Save changes</button>
+				</form>
+			</section>
+			<div class="stack">
+				<section class="card form-card">
+					<header class="card-head"><h2>Reset password</h2></header>
+					<form method="post" action={ templ.SafeURL("/admin/users/" + id(u.ID) + "/password") } class="stack" hx-boost="false">
+						@CSRFField(p)
+						<label class="field">
+							<span>New password</span>
+							<input type="password" name="password" minlength="12" autocomplete="new-password" required/>
+							@FieldError(p, "password")
+						</label>
+						<button type="submit" class="btn">Set password</button>
+					</form>
+					@Note("Heads up:", "key") {
+						Changing the password signs this user out everywhere.
+					}
+				</section>
+				<section class="card form-card">
+					<header class="card-head"><h2>Status</h2></header>
+					if u.Disabled == 1 {
+						<form method="post" action={ templ.SafeURL("/admin/users/" + id(u.ID) + "/enable") } hx-boost="false">
+							@CSRFField(p)
+							<button type="submit" class="btn">Enable user</button>
+						</form>
+					} else {
+						<form method="post" action={ templ.SafeURL("/admin/users/" + id(u.ID) + "/disable") } hx-boost="false">
+							@CSRFField(p)
+							<button type="submit" class="btn danger">
+								if isSelf {
+									Disable my account
+								} else {
+									Disable user
+								}
+							</button>
+						</form>
+					}
+					@Note("Safety:", "admin") {
+						Storeboard refuses changes that would leave no enabled admin.
+					}
+				</section>
+			</div>
+		</div>
+	}
+}
+
+// ---------------------------------------------------------------- Roles
+
+templ RolesPage(p Page, roles []service.RoleView) {
+	@Layout(p) {
+		@PageHeader("Roles", "Roles bundle permissions. Users can hold several roles; their permissions add up.") {
+		}
+		@AdminNav(p)
+		<div class="role-grid">
+			for _, r := range roles {
+				@roleCard(p, r)
+			}
+			<section class="card form-card">
+				<header class="card-head"><h2>New role</h2></header>
+				<form method="post" action="/admin/roles" class="stack" hx-boost="false">
+					@CSRFField(p)
+					<label class="field">
+						<span>Name</span>
+						<input name="name" placeholder="support" pattern="[a-z][a-z0-9_\-]{1,31}" required/>
+						@FieldError(p, "name")
+					</label>
+					<label class="field">
+						<span>Description</span>
+						<input name="description"/>
+					</label>
+					@permissionChecks(nil)
+					@FieldError(p, "permissions")
+					<button type="submit" class="btn primary block">Create role</button>
+				</form>
+			</section>
+		</div>
+	}
+}
+
+templ roleCard(p Page, r service.RoleView) {
+	<section class="card role">
+		<header class="card-head">
+			<h2>{ r.Name }</h2>
+			if r.Builtin == 1 {
+				<span class="badge">built-in</span>
+			}
+		</header>
+		<p class="muted">{ r.Description }</p>
+		<p class="small muted">{ id(r.Members) } { plural(r.Members, "member", "members") }</p>
+		if !r.Editable() {
+			<span class="chips"><span class="chip accent">* everything</span></span>
+		} else {
+			<details class="role-edit">
+				<summary>
+					<span class="chips">
+						for _, perm := range r.Permissions {
+							<span class="chip mono">{ perm }</span>
+						}
+						if len(r.Permissions) == 0 {
+							<span class="muted small">no permissions</span>
+						}
+					</span>
+					<span class="btn ghost small">Edit</span>
+				</summary>
+				<form method="post" action={ templ.SafeURL("/admin/roles/" + id(r.ID)) } class="stack" hx-boost="false">
+					@CSRFField(p)
+					<label class="field">
+						<span>Description</span>
+						<input name="description" value={ r.Description }/>
+					</label>
+					@permissionChecks(r.Permissions)
+					<div class="row">
+						<button type="submit" class="btn primary small">Save</button>
+					</div>
+				</form>
+				if r.Builtin == 0 {
+					<form method="post" action={ templ.SafeURL("/admin/roles/" + id(r.ID) + "/delete") } hx-boost="false">
+						@CSRFField(p)
+						<button type="submit" class="btn danger small">Delete role</button>
+					</form>
+				}
+			</details>
+		}
+	</section>
+}
+
+templ permissionChecks(selected []string) {
+	<fieldset class="field">
+		<legend>Permissions</legend>
+		<div class="check-grid compact">
+			for _, perm := range Catalog() {
+				<label class="check">
+					<input type="checkbox" name="permissions" value={ perm.Name } checked?={ has(selected, perm.Name) }/>
+					<span>
+						<code>{ perm.Name }</code>
+						<small class="muted">{ perm.Description }</small>
+					</span>
+				</label>
+			}
+		</div>
+	</fieldset>
+}
+
+// ---------------------------------------------------------------- Policies
+
+// PolicyForm holds sticky values for the policy editor.
+type PolicyForm struct {
+	Name, Description, Effect, Condition, Priority string
+	Actions, Resources                             []string
+}
+
+const conditionExample = `{
+  "all": [
+    {"exists": "$resource.team"},
+    {"not": {"eq": ["$subject.team", "$resource.team"]}}
+  ]
+}`
+
+templ PoliciesPage(p Page, policies []service.PolicyView, users []service.UserView, f PolicyForm) {
+	@Layout(p) {
+		@PageHeader("Policies", "Attribute-based rules evaluated on every request. Deny always wins; admins are exempt.") {
+		}
+		@AdminNav(p)
+		<div class="admin-grid">
+			<div class="stack">
+				if len(policies) == 0 {
+					<section class="card empty">
+						@icon("policy")
+						<p>No policies yet. Without policies, access is decided by roles alone.</p>
+					</section>
+				}
+				for _, pol := range policies {
+					@policyCard(p, pol)
+				}
+				@simulator(p, users)
+			</div>
+			<section class="card form-card">
+				<header class="card-head"><h2>New policy</h2></header>
+				<form method="post" action="/admin/policies" class="stack" hx-boost="false">
+					@CSRFField(p)
+					<label class="field">
+						<span>Name</span>
+						<input name="name" value={ f.Name } placeholder="team-scoped-apps" required/>
+						@FieldError(p, "name")
+					</label>
+					<label class="field">
+						<span>Description</span>
+						<input name="description" value={ f.Description }/>
+					</label>
+					<div class="row">
+						<label class="field grow">
+							<span>Effect</span>
+							<select name="effect">
+								<option value="deny" selected?={ f.Effect != "allow" }>Deny</option>
+								<option value="allow" selected?={ f.Effect == "allow" }>Allow</option>
+							</select>
+						</label>
+						<label class="field grow">
+							<span>Priority</span>
+							<input type="number" name="priority" value={ f.Priority } placeholder="0"/>
+						</label>
+					</div>
+					<label class="field">
+						<span>Actions <small class="muted">comma-separated, e.g. apps:*, reports:read</small></span>
+						<input name="actions" value={ joinComma(f.Actions) } class="mono" placeholder="apps:*" required/>
+					</label>
+					<fieldset class="field">
+						<legend>Resource types <small class="muted">none checked = any</small></legend>
+						<div class="chips">
+							for _, rt := range ResourceTypes {
+								<label class="chip-check">
+									<input type="checkbox" name="resources" value={ rt } checked?={ has(f.Resources, rt) }/>
+									<span>{ rt }</span>
+								</label>
+							}
+						</div>
+					</fieldset>
+					<label class="field">
+						<span>Condition <small class="muted">JSON</small></span>
+						<textarea name="condition" rows="9" class="mono" placeholder={ conditionExample }>{ f.Condition }</textarea>
+					</label>
+					@FieldError(p, "policy")
+					@FieldError(p, "condition")
+					<button type="submit" class="btn primary block">Create policy</button>
+				</form>
+				@Note("Syntax:", "note") {
+					Operators: all, any, not, eq, ne, lt, lte, gt, gte, in, contains, prefix, cidr, exists. References: <code>$subject.team</code>, <code>$resource.platform</code>, <code>$env.ip</code>, <code>$env.hour</code>.
+				}
+			</section>
+		</div>
+	}
+}
+
+func joinComma(xs []string) string {
+	out := ""
+	for i, x := range xs {
+		if i > 0 {
+			out += ", "
+		}
+		out += x
+	}
+	return out
+}
+
+templ policyCard(p Page, pol service.PolicyView) {
+	<section class={ "card policy", templ.KV("disabled", pol.Enabled == 0) }>
+		<header class="card-head">
+			<div class="row">
+				<span class={ "delta", templ.KV("up", pol.Effect == "allow"), templ.KV("down", pol.Effect == "deny") }>{ pol.Effect }</span>
+				<h2>{ pol.Name }</h2>
+				if pol.Enabled == 0 {
+					<span class="badge off">disabled</span>
+				}
+			</div>
+			<div class="row">
+				<form method="post" action={ templ.SafeURL("/admin/policies/" + id(pol.ID) + "/toggle") } hx-boost="false">
+					@CSRFField(p)
+					<button type="submit" class="btn ghost small">
+						if pol.Enabled == 1 {
+							Disable
+						} else {
+							Enable
+						}
+					</button>
+				</form>
+				<form method="post" action={ templ.SafeURL("/admin/policies/" + id(pol.ID) + "/delete") } hx-boost="false">
+					@CSRFField(p)
+					<button type="submit" class="icon-btn danger" aria-label={ "Delete policy " + pol.Name }>
+						@icon("trash")
+					</button>
+				</form>
+			</div>
+		</header>
+		if pol.Description != "" {
+			<p class="muted">{ pol.Description }</p>
+		}
+		<dl class="kv">
+			<dt>Actions</dt>
+			<dd class="chips">
+				for _, a := range pol.ActionList {
+					<span class="chip mono">{ a }</span>
+				}
+			</dd>
+			<dt>Resources</dt>
+			<dd class="chips">
+				for _, r := range pol.ResourceList {
+					<span class="chip mono">{ r }</span>
+				}
+			</dd>
+			<dt>Priority</dt>
+			<dd>{ id(pol.Priority) }</dd>
+		</dl>
+		<pre class="code">{ pol.ConditionPretty() }</pre>
+	</section>
+}
+
+templ simulator(p Page, users []service.UserView) {
+	<section class="card form-card">
+		<header class="card-head">
+			<h2>Policy simulator</h2>
+			<span class="muted small">What would happen if…</span>
+		</header>
+		<form class="grid-form" hx-post="/admin/policies/simulate" hx-target="#sim-result" hx-swap="innerHTML">
+			<label class="field">
+				<span>User</span>
+				<select name="user_id">
+					for _, u := range users {
+						<option value={ id(u.ID) }>{ u.Email }</option>
+					}
+				</select>
+			</label>
+			<label class="field">
+				<span>Action</span>
+				<select name="action">
+					for _, perm := range Catalog() {
+						<option value={ perm.Name }>{ perm.Name }</option>
+					}
+				</select>
+			</label>
+			<label class="field">
+				<span>Resource type</span>
+				<select name="resource_type">
+					for _, rt := range ResourceTypes {
+						<option value={ rt }>{ rt }</option>
+					}
+				</select>
+			</label>
+			<label class="field">
+				<span>Client IP</span>
+				<input name="ip" placeholder="10.0.0.5" class="mono"/>
+			</label>
+			<label class="field wide">
+				<span>Resource attributes</span>
+				<input name="attributes" class="mono" placeholder={ `{"team":"games","platform":"ios"}` }/>
+			</label>
+			<div class="form-actions wide">
+				<button type="submit" class="btn">Evaluate</button>
+			</div>
+		</form>
+		<div id="sim-result" aria-live="polite"></div>
+	</section>
+}
+
+templ SimResult(d authz.Decision, errMsg string) {
+	if errMsg != "" {
+		<p class="alert">{ errMsg }</p>
+	} else if d.Allowed {
+		@Note("Allowed —", "check") {
+			{ d.Reason }
+			if d.Policy != "" {
+				(<code>{ d.Policy }</code>)
+			}
+		}
+	} else {
+		<div class="note deny">
+			@icon("x")
+			<p>
+				<strong>Denied —</strong> { d.Reason }
+				if d.Policy != "" {
+					(<code>{ d.Policy }</code>)
+				}
+			</p>
+		</div>
+	}
+}
+
+// ---------------------------------------------------------------- Audit
+
+templ AuditPage(p Page, entries []store.AuditLog, next int64) {
+	@Layout(p) {
+		@PageHeader("Audit log", "Every sign-in and administrative change, newest first.") {
+		}
+		@AdminNav(p)
+		<section class="card flush">
+			<table class="table">
+				<thead>
+					<tr><th>When</th><th>Who</th><th>Action</th><th>Resource</th><th>IP</th><th>Details</th></tr>
+				</thead>
+				<tbody>
+					@AuditRows(entries, next)
+				</tbody>
+			</table>
+		</section>
+	}
+}
+
+templ AuditRows(entries []store.AuditLog, next int64) {
+	for _, e := range entries {
+		<tr>
+			<td class="muted small nowrap">{ unix(e.At) }</td>
+			<td>{ e.ActorEmail }</td>
+			<td><span class="chip mono">{ e.Action }</span></td>
+			<td class="mono small">{ e.ResourceType }/{ e.ResourceID }</td>
+			<td class="mono small muted">{ e.Ip }</td>
+			<td class="mono small muted truncate" title={ e.Details }>{ e.Details }</td>
+		</tr>
+	}
+	if next > 0 {
+		<tr class="load-more">
+			<td colspan="6">
+				<button type="button" class="btn ghost small" hx-get={ "/admin/audit?offset=" + id(next) } hx-select="tbody > tr" hx-target="closest tr" hx-swap="outerHTML">Load more</button>
+			</td>
+		</tr>
+	}
+}

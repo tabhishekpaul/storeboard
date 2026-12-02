@@ -1,0 +1,128 @@
+package view
+
+import "github.com/tabhishekpaul/storeboard/internal/service"
+
+// AppRow is an app plus what the viewer may do with it.
+type AppRow struct {
+	service.AppView
+	CanDelete bool
+}
+
+// AppForm holds sticky form values.
+type AppForm struct {
+	Platform, StoreID, Name, Attrs string
+}
+
+templ AppsPage(p Page, apps []AppRow, f AppForm) {
+	@Layout(p) {
+		@PageHeader("Apps", "Apps you track across the App Store and Google Play.") {
+			if p.Can("apps:create", "app") {
+				<a href="#add" class="btn primary">
+					@icon("plus")
+					Track an app
+				</a>
+			}
+		}
+		if p.Can("apps:create", "app") {
+			@appForm(p, f)
+		}
+		<section class="card flush">
+			if len(apps) == 0 {
+				<div class="empty">
+					@icon("apps")
+					<p>No apps yet{ emptyHint(p) }</p>
+				</div>
+			} else {
+				<table class="table">
+					<thead>
+						<tr><th>App</th><th>Platform</th><th>Store ID</th><th>Attributes</th><th>Added</th><th class="right"><span class="sr-only">Actions</span></th></tr>
+					</thead>
+					<tbody>
+						for _, a := range apps {
+							@appRow(p, a)
+						}
+					</tbody>
+				</table>
+			}
+		</section>
+	}
+}
+
+func emptyHint(p Page) string {
+	if p.Can("apps:create", "app") {
+		return ". Add one above to start tracking."
+	}
+	return ", or none that you have access to."
+}
+
+templ appForm(p Page, f AppForm) {
+	<section class="card form-card" id="add">
+		<header class="card-head"><h2>Track an app</h2></header>
+		<form method="post" action="/apps" class="grid-form" hx-boost="false">
+			@CSRFField(p)
+			<label class="field">
+				<span>Platform</span>
+				<select name="platform">
+					<option value="ios" selected?={ f.Platform != "android" }>iOS · App Store</option>
+					<option value="android" selected?={ f.Platform == "android" }>Android · Google Play</option>
+				</select>
+				@FieldError(p, "platform")
+			</label>
+			<label class="field">
+				<span>Store ID</span>
+				<input name="store_id" value={ f.StoreID } placeholder="284882215 or com.example.app" required/>
+				@FieldError(p, "store_id")
+			</label>
+			<label class="field">
+				<span>Display name</span>
+				<input name="name" value={ f.Name } placeholder="My App" required/>
+				@FieldError(p, "name")
+			</label>
+			<label class="field wide">
+				<span>Attributes <small class="muted">JSON, used by ABAC policies</small></span>
+				<input name="attributes" value={ f.Attrs } placeholder={ `{"team":"growth","tags":["games"]}` } class="mono"/>
+				@FieldError(p, "attributes")
+			</label>
+			<div class="form-actions wide">
+				<button type="submit" class="btn primary">Add app</button>
+			</div>
+		</form>
+	</section>
+}
+
+templ appRow(p Page, a AppRow) {
+	<tr>
+		<td><strong>{ a.Name }</strong></td>
+		<td>
+			if a.Platform == "ios" {
+				<span class="badge ios">iOS</span>
+			} else {
+				<span class="badge android">Android</span>
+			}
+		</td>
+		<td class="mono">{ a.StoreID }</td>
+		<td>@attrChips(a.Attrs)</td>
+		<td class="muted small">{ unix(a.CreatedAt) }</td>
+		<td class="right">
+			if a.CanDelete {
+				<button type="button" class="icon-btn danger" aria-label={ "Delete " + a.Name }
+					hx-post={ "/apps/" + id(a.ID) + "/delete" } hx-confirm={ "Stop tracking " + a.Name + "? Its history will be deleted." }
+					hx-target="closest tr" hx-swap="outerHTML">
+					@icon("trash")
+				</button>
+			}
+		</td>
+	</tr>
+}
+
+templ attrChips(attrs map[string]any) {
+	if len(attrs) == 0 {
+		<span class="muted">—</span>
+	} else {
+		<span class="chips">
+			for _, kv := range sortedAttrs(attrs) {
+				<span class="chip mono">{ kv }</span>
+			}
+		</span>
+	}
+}

@@ -1,0 +1,12 @@
+services:
+  storeboard:
+    build: .
+    image: storeboard:local
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      # Set to true when serving over HTTPS (behind a TLS-terminating proxy).
+      STOREBOARD_SECURE_COOKIES: "false"
+    restart: unless-stopped

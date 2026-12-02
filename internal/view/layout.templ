@@ -1,0 +1,149 @@
+package view
+
+templ Layout(p Page) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="dark"/>
+			<meta name="htmx-config" content={ HTMXConfig }/>
+			<title>{ p.Title } · Storeboard</title>
+			<link rel="icon" href={ Asset("icon.svg") } type="image/svg+xml"/>
+			<link rel="preload" href={ Asset("vendor/inter-latin-wght.woff2") } as="font" type="font/woff2" crossorigin/>
+			<link rel="stylesheet" href={ Asset("vendor/uplot.min.css") }/>
+			<link rel="stylesheet" href={ Asset("css/app.css") }/>
+			<script src={ Asset("vendor/htmx.min.js") } defer></script>
+			<script src={ Asset("vendor/uplot.min.js") } defer></script>
+			<script src={ Asset("js/app.js") } defer></script>
+			<script src={ Asset("vendor/alpine-csp.min.js") } defer></script>
+		</head>
+		<body hx-boost="true" hx-headers={ p.HXHeaders() }>
+			if p.LoggedIn() {
+				<div class="frame">
+					@topbar(p)
+					<main class="main" id="main">
+						@flash(p)
+						{ children... }
+					</main>
+				</div>
+			} else {
+				<main class="auth-main">
+					{ children... }
+				</main>
+			}
+		</body>
+	</html>
+}
+
+templ topbar(p Page) {
+	<header class="topbar">
+		<a href="/" class="brand">
+			@logo()
+			<span>Storeboard</span>
+		</a>
+		<nav class="tabs" aria-label="Main">
+			@tab(p.Nav == "overview", "/", "overview", "Overview")
+			if p.Can("apps:read", "app") {
+				@tab(p.Nav == "apps", "/apps", "apps", "Apps")
+			}
+			if len(p.AdminTabs()) > 0 {
+				@tab(p.Nav == "admin", p.AdminTabs()[0].Href, "admin", "Admin")
+			}
+		</nav>
+		<div class="topbar-actions" x-data="menu" x-on:click.outside="close" x-on:keydown.escape.window="close">
+			<button type="button" class="avatar" x-on:click="toggle" x-bind:aria-expanded="open" aria-haspopup="menu" aria-label="Account menu">
+				{ p.Initials() }
+			</button>
+			<div class="menu" x-show="open" x-cloak role="menu">
+				<div class="menu-who">
+					<strong>{ p.Name }</strong>
+					<span class="muted">{ p.Email }</span>
+					<span class="chips">
+						for _, r := range p.Roles {
+							<span class="chip">{ r }</span>
+						}
+					</span>
+				</div>
+				<form method="post" action="/logout" hx-boost="false">
+					@CSRFField(p)
+					<button type="submit" class="menu-item" role="menuitem">
+						@icon("logout")
+						Sign out
+					</button>
+				</form>
+			</div>
+		</div>
+	</header>
+}
+
+templ tab(active bool, href, iconName, label string) {
+	<a href={ templ.SafeURL(href) } class={ "tab", templ.KV("active", active) } if active { aria-current="page" }>
+		@icon(iconName)
+		<span>{ label }</span>
+	</a>
+}
+
+// AdminNav renders the admin section's secondary pill tabs.
+templ AdminNav(p Page) {
+	<nav class="subtabs" aria-label="Admin">
+		for _, t := range p.AdminTabs() {
+			<a href={ templ.SafeURL(t.Href) } class={ "subtab", templ.KV("active", p.SubNav == t.Key) }>{ t.Label }</a>
+		}
+	</nav>
+}
+
+templ flash(p Page) {
+	if p.Flash != "" {
+		<div class="flash" role="status" x-data="dismissable" x-show="open">
+			@icon("check")
+			<span>{ p.Flash }</span>
+			<button type="button" class="icon-btn small" x-on:click="close" aria-label="Dismiss">
+				@icon("x")
+			</button>
+		</div>
+	}
+}
+
+templ CSRFField(p Page) {
+	<input type="hidden" name="_csrf" value={ p.CSRF }/>
+}
+
+templ FieldError(p Page, field string) {
+	if p.Err(field) != "" {
+		<p class="field-error">{ p.Err(field) }</p>
+	}
+}
+
+// PageHeader renders the page title with an optional actions slot.
+templ PageHeader(title, subtitle string) {
+	<header class="page-header">
+		<div>
+			<h1>{ title }</h1>
+			if subtitle != "" {
+				<p class="muted">{ subtitle }</p>
+			}
+		</div>
+		<div class="page-actions">
+			{ children... }
+		</div>
+	</header>
+}
+
+// Note is the inset "AI note"-style callout used inside cards.
+templ Note(label, iconName string) {
+	<div class="note">
+		@icon(iconName)
+		<p><strong>{ label }</strong>{ " " }{ children... }</p>
+	</div>
+}
+
+templ ErrorPage(p Page, code int, msg string) {
+	@Layout(p) {
+		<section class="card narrow center">
+			<p class="big-number">{ id(int64(code)) }</p>
+			<p>{ msg }</p>
+			<p><a class="btn" href="/">Back to overview</a></p>
+		</section>
+	}
+}

@@ -1,0 +1,9 @@
+/bin/
+/data/
+!/data/.gitkeep
+*.db
+*.db-shm
+*.db-wal
+.env
+*.tmp
+.DS_Store

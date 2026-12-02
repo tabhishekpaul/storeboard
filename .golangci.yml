@@ -1,0 +1,23 @@
+version: "2"
+linters:
+  enable:
+    - depguard
+    - errorlint
+    - gosec
+    - misspell
+    - revive
+    - unconvert
+  settings:
+    depguard:
+      rules:
+        json-v2-only:
+          deny:
+            - pkg: encoding/json$
+              desc: "Storeboard uses encoding/json/v2 (and jsontext) only; see internal/jsonx."
+  exclusions:
+    paths:
+      - ".*_templ\\.go$"
+      - ".*_gen\\.go$"
+formatters:
+  enable:
+    - gofumpt

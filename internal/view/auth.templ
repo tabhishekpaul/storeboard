@@ -1,0 +1,61 @@
+package view
+
+templ authShell(title, subtitle string) {
+	<section class="auth-card">
+		<div class="auth-brand">
+			@logo()
+			<span>Storeboard</span>
+		</div>
+		<h1>{ title }</h1>
+		<p class="muted">{ subtitle }</p>
+		{ children... }
+	</section>
+}
+
+templ LoginPage(p Page, email, errMsg string) {
+	@Layout(p) {
+		@authShell("Welcome back", "Sign in to your Storeboard workspace.") {
+			<form method="post" action="/login" class="stack" hx-boost="false">
+				if errMsg != "" {
+					<p class="alert" role="alert">{ errMsg }</p>
+				}
+				<label class="field">
+					<span>Email</span>
+					<input type="email" name="email" value={ email } autocomplete="username" required autofocus/>
+				</label>
+				<label class="field">
+					<span>Password</span>
+					<input type="password" name="password" autocomplete="current-password" required/>
+				</label>
+				<button type="submit" class="btn primary block">Sign in</button>
+			</form>
+		}
+	}
+}
+
+templ SetupPage(p Page, email, name string) {
+	@Layout(p) {
+		@authShell("Create the first admin", "This account can add more admins and set up roles and policies.") {
+			<form method="post" action="/setup" class="stack" hx-boost="false">
+				<label class="field">
+					<span>Name</span>
+					<input type="text" name="name" value={ name } autocomplete="name" required autofocus/>
+					@FieldError(p, "name")
+				</label>
+				<label class="field">
+					<span>Email</span>
+					<input type="email" name="email" value={ email } autocomplete="username" required/>
+					@FieldError(p, "email")
+				</label>
+				<label class="field">
+					<span>Password</span>
+					<input type="password" name="password" autocomplete="new-password" minlength="12" required/>
+					<small class="muted">At least 12 characters.</small>
+					@FieldError(p, "password")
+				</label>
+				@FieldError(p, "form")
+				<button type="submit" class="btn primary block">Create admin and continue</button>
+			</form>
+		}
+	}
+}
