@@ -1,7 +1,13 @@
 package server
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json/v2"
+	"encoding/pem"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,6 +15,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +23,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/tabhishekpaul/storeboard/internal/config"
+	"github.com/tabhishekpaul/storeboard/internal/provider"
+	"github.com/tabhishekpaul/storeboard/internal/provider/appstore"
+	"github.com/tabhishekpaul/storeboard/internal/secrets"
 	"github.com/tabhishekpaul/storeboard/internal/service"
 	"github.com/tabhishekpaul/storeboard/internal/store"
 )
@@ -96,7 +106,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// State-changing requests without the CSRF token are rejected.
-	if resp, _ := admin.do("POST", "/apps", url.Values{"platform": {"ios"}, "store_id": {"284882215"}, "name": {"A"}}); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := admin.do("POST", "/apps/sync", url.Values{}); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("missing csrf: %d", resp.StatusCode)
 	}
 
@@ -105,14 +115,41 @@ func TestEndToEnd(t *testing.T) {
 		r, _ := c.do("POST", path, v)
 		return r
 	}
-	for _, a := range []url.Values{
-		{"platform": {"ios"}, "store_id": {"284882215"}, "name": {"Growth App"}, "attributes": {`{"team":"growth"}`}},
-		{"platform": {"android"}, "store_id": {"com.example.games"}, "name": {"Games App"}, "attributes": {`{"team":"games"}`}},
-	} {
-		if r := post(admin, "/apps", a); r.StatusCode != http.StatusSeeOther {
-			t.Fatalf("create app: %d", r.StatusCode)
+
+	// Connect App Store Connect (fake API) through the integrations page.
+	box, err := secrets.Load("", filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Secrets = box
+	svc.Stores = fakeStores{apps: []provider.App{
+		{Platform: "ios", StoreID: "111111", BundleID: "com.ex.growth", Name: "Growth App"},
+		{Platform: "ios", StoreID: "222222", BundleID: "com.ex.games", Name: "Games App"},
+	}}
+	if _, body := admin.do("GET", "/admin/integrations", nil); !strings.Contains(body, "App Store Connect") {
+		t.Fatal("integrations page missing provider")
+	}
+	if r := post(admin, "/admin/integrations/app_store", url.Values{"issuer_id": {"iss"}, "key_id": {"KID"}, "private_key": {"nope"}}); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("bad key: %d", r.StatusCode)
+	}
+	if r := post(admin, "/admin/integrations/app_store", url.Values{"issuer_id": {"iss"}, "key_id": {"KID"}, "private_key": {testP8(t)}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("connect: %d", r.StatusCode)
+	}
+	apps, _ := svc.ListApps(t.Context())
+	if len(apps) != 2 {
+		t.Fatalf("synced apps = %d", len(apps))
+	}
+
+	// Set team attributes inline (htmx fragment endpoints).
+	for _, a := range apps {
+		team := map[string]string{"111111": "growth", "222222": "games"}[a.StoreID]
+		path := "/apps/" + strconv.FormatInt(a.ID, 10) + "/attributes"
+		r := post(admin, path, url.Values{"attributes": {`{"team":"` + team + `"}`}})
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("set attributes: %d", r.StatusCode)
 		}
 	}
+
 	if r := post(admin, "/admin/users", url.Values{
 		"email": {"ana@example.com"}, "name": {"Ana"}, "password": {"analyst password 1"},
 		"roles": {"analyst"}, "attributes": {`{"team":"growth"}`},
@@ -158,6 +195,11 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("expected last-admin flash message")
 	}
 
+	// Analysts can't edit apps or open integrations.
+	if r, _ := ana.do("GET", "/admin/integrations", nil); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("analyst integrations: %d", r.StatusCode)
+	}
+
 	// Cross-origin POSTs are blocked even with a valid token.
 	req := httptest.NewRequest("POST", "/logout", strings.NewReader("_csrf="+admin.csrf))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -168,4 +210,25 @@ func TestEndToEnd(t *testing.T) {
 	if r, _ := app.Test(req); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-site post: %d", r.StatusCode)
 	}
+}
+
+type fakeLister []provider.App
+
+func (f fakeLister) ListApps(context.Context) ([]provider.App, error) { return f, nil }
+
+type fakeStores struct{ apps []provider.App }
+
+func (f fakeStores) AppStore(appstore.Credentials) (provider.AppLister, error) {
+	return fakeLister(f.apps), nil
+}
+func (f fakeStores) GooglePlay([]byte) (provider.AppLister, error) { return fakeLister(nil), nil }
+
+func testP8(t *testing.T) string {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(k)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }

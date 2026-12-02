@@ -17,6 +17,7 @@ import (
 
 	"github.com/tabhishekpaul/storeboard/internal/authz"
 	"github.com/tabhishekpaul/storeboard/internal/jsonx"
+	"github.com/tabhishekpaul/storeboard/internal/secrets"
 	"github.com/tabhishekpaul/storeboard/internal/store"
 )
 
@@ -50,6 +51,11 @@ type Service struct {
 	Log        *slog.Logger
 	SessionTTL time.Duration
 	Now        func() time.Time
+
+	// Secrets encrypts store credentials; required to connect stores.
+	Secrets *secrets.Box
+	// Stores builds store API clients; nil means DefaultStores.
+	Stores StoreFactory
 }
 
 // New wires a Service and loads the current policy set.

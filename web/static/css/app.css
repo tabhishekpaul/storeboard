@@ -534,3 +534,43 @@ pre.code {
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* ---------------------------------------------------------------- apps & integrations */
+
+.table tr.dim td { opacity: 0.55; }
+.table tr.dim td:last-child { opacity: 1; }
+.table tr.editing td { background: var(--surface-2); }
+.inline-edit { display: flex; flex-direction: column; gap: 10px; }
+.inline-edit-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+
+.insight.connect { min-height: 0; margin-bottom: var(--gap); }
+.insight.connect .insight-text { max-width: 760px; }
+
+.integration-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start;
+  margin-bottom: var(--gap);
+}
+.integration { display: flex; flex-direction: column; gap: 14px; }
+.integration .card-head { margin-bottom: 0; }
+.integration .kv { margin: 0; }
+.integration .note { margin-top: 0; }
+.provider-icon {
+  display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: var(--surface-2);
+  &.google_play { color: var(--lime); }
+  &.app_store { color: var(--blue); }
+}
+.conn-actions { gap: 8px; }
+.conn-form {
+  summary { width: fit-content; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  &[open] summary { margin-bottom: 14px; }
+}
+.steps {
+  margin: 4px 0 0; padding-left: 20px; color: var(--text-2); font-size: 13.5px;
+  li + li { margin-top: 4px; }
+  strong { color: var(--text); font-weight: 500; }
+}
+@media (max-width: 1000px) {
+  .integration-grid { grid-template-columns: 1fr; }
+}

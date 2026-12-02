@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -20,7 +21,21 @@ type Config struct {
 	Server   Server   `json:"server"`
 	Database Database `json:"database"`
 	Auth     Auth     `json:"auth"`
+	Secrets  Secrets  `json:"secrets,omitzero"`
+	Sync     Sync     `json:"sync,omitzero"`
 	Log      Log      `json:"log"`
+}
+
+// Secrets configures encryption of stored store credentials. The key is
+// read from STOREBOARD_SECRET_KEY (base64, 32 bytes) or KeyFile, which is
+// created on first start. Default KeyFile: secret.key next to the database.
+type Secrets struct {
+	KeyFile string `json:"key_file,omitzero"`
+}
+
+// Sync configures background store syncs.
+type Sync struct {
+	Interval jsonx.Duration `json:"interval,omitzero"` // default 6h; minimum 15m
 }
 
 // Server configures the HTTP listener.
@@ -57,8 +72,18 @@ func Default() Config {
 			SessionTTL:     jsonx.Duration(7 * 24 * time.Hour),
 			LoginRateLimit: 10,
 		},
-		Log: Log{Level: "info", Format: "text"},
+		Sync: Sync{Interval: jsonx.Duration(6 * time.Hour)},
+		Log:  Log{Level: "info", Format: "text"},
 	}
+}
+
+// SecretKeyFile returns the configured key file or the default next to
+// the database.
+func (c Config) SecretKeyFile() string {
+	if c.Secrets.KeyFile != "" {
+		return c.Secrets.KeyFile
+	}
+	return filepath.Join(filepath.Dir(c.Database.Path), "secret.key")
 }
 
 // Load reads path (if it exists) over the defaults, then applies
@@ -117,6 +142,9 @@ func (c Config) Validate() error {
 	}
 	if c.Auth.SessionTTL.Std() < time.Minute {
 		errs = append(errs, errors.New("auth.session_ttl must be at least 1m"))
+	}
+	if c.Sync.Interval.Std() < 15*time.Minute {
+		errs = append(errs, errors.New("sync.interval must be at least 15m"))
 	}
 	if c.Auth.LoginRateLimit < 1 {
 		errs = append(errs, errors.New("auth.login_rate_limit must be >= 1"))

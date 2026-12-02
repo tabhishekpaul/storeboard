@@ -105,8 +105,12 @@ func New(cfg config.Config, svc *service.Service, log *slog.Logger) *fiber.App {
 	auth.Get("/", s.dashboard)
 
 	auth.Get("/apps", s.appsList)
-	auth.Post("/apps", s.appsCreate)
-	auth.Post("/apps/:id<int>/delete", s.appsDelete)
+	auth.Post("/apps/sync", s.appsSync)
+	auth.Get("/apps/:id<int>/row", s.appRow)
+	auth.Get("/apps/:id<int>/edit", s.appEdit)
+	auth.Post("/apps/:id<int>/attributes", s.appAttributes)
+	auth.Post("/apps/:id<int>/hide", s.appHide)
+	auth.Post("/apps/:id<int>/show", s.appShow)
 
 	admin := auth.Group("/admin")
 	admin.Get("/", s.adminIndex)
@@ -126,6 +130,10 @@ func New(cfg config.Config, svc *service.Service, log *slog.Logger) *fiber.App {
 	admin.Post("/policies/simulate", s.policiesSimulate)
 	admin.Post("/policies/:id<int>/toggle", s.policyToggle)
 	admin.Post("/policies/:id<int>/delete", s.policyDelete)
+	admin.Get("/integrations", s.integrations)
+	admin.Post("/integrations/:provider", s.integrationConnect)
+	admin.Post("/integrations/:provider/sync", s.integrationSync)
+	admin.Post("/integrations/:provider/disconnect", s.integrationDisconnect)
 	admin.Get("/audit", s.auditList)
 
 	api := auth.Group("/api/v1")

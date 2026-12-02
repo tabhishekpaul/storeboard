@@ -25,17 +25,16 @@ type Querier interface {
 	CountEnabledPolicies(ctx context.Context) (int64, error)
 	CountRoleMembers(ctx context.Context, roleID int64) (int64, error)
 	CountUsers(ctx context.Context) (int64, error)
-	CreateApp(ctx context.Context, arg CreateAppParams) (App, error)
 	CreatePolicy(ctx context.Context, arg CreatePolicyParams) (Policy, error)
 	CreateRole(ctx context.Context, arg CreateRoleParams) (Role, error)
 	// Sessions ------------------------------------------------------------------
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
-	DeleteApp(ctx context.Context, id int64) error
 	DeleteExpiredSessions(ctx context.Context, expiresAt int64) (int64, error)
 	DeletePolicy(ctx context.Context, id int64) error
 	DeleteRole(ctx context.Context, id int64) error
 	DeleteSession(ctx context.Context, idHash string) error
+	DeleteStoreConnection(ctx context.Context, provider string) error
 	DeleteUser(ctx context.Context, id int64) error
 	DeleteUserSessions(ctx context.Context, userID int64) error
 	GetApp(ctx context.Context, id int64) (App, error)
@@ -43,6 +42,7 @@ type Querier interface {
 	GetRole(ctx context.Context, id int64) (Role, error)
 	GetRoleByName(ctx context.Context, name string) (Role, error)
 	GetSession(ctx context.Context, idHash string) (Session, error)
+	GetStoreConnection(ctx context.Context, provider string) (StoreConnection, error)
 	GetUser(ctx context.Context, id int64) (User, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	// Audit ---------------------------------------------------------------------
@@ -57,16 +57,25 @@ type Querier interface {
 	ListPolicies(ctx context.Context) ([]Policy, error)
 	ListRolePermissions(ctx context.Context, roleID int64) ([]string, error)
 	ListRoles(ctx context.Context) ([]Role, error)
+	// Store connections ----------------------------------------------------------
+	ListStoreConnections(ctx context.Context) ([]StoreConnection, error)
 	ListUserPermissions(ctx context.Context, userID int64) ([]string, error)
 	ListUserRoles(ctx context.Context, userID int64) ([]Role, error)
 	ListUsers(ctx context.Context) ([]User, error)
+	// Apps from a source that were not seen in the sync that ran at sync_time.
+	MarkMissingAppsRemoved(ctx context.Context, arg MarkMissingAppsRemovedParams) (int64, error)
+	SetAppHidden(ctx context.Context, arg SetAppHiddenParams) error
 	SetPolicyEnabled(ctx context.Context, arg SetPolicyEnabledParams) error
+	SetStoreConnectionResult(ctx context.Context, arg SetStoreConnectionResultParams) error
 	SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	TouchSession(ctx context.Context, arg TouchSessionParams) error
 	TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) error
+	UpdateAppAttributes(ctx context.Context, arg UpdateAppAttributesParams) error
 	UpdateRoleDescription(ctx context.Context, arg UpdateRoleDescriptionParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error
+	UpsertStoreConnection(ctx context.Context, arg UpsertStoreConnectionParams) error
+	UpsertSyncedApp(ctx context.Context, arg UpsertSyncedAppParams) (App, error)
 }
 
 var _ Querier = (*Queries)(nil)

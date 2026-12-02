@@ -42,7 +42,12 @@ func formError(p *view.Page, err error) bool {
 	case errors.Is(err, service.ErrLastAdmin),
 		errors.Is(err, service.ErrEscalation),
 		errors.Is(err, service.ErrBuiltinRole),
-		errors.Is(err, service.ErrSetupDone):
+		errors.Is(err, service.ErrSetupDone),
+		errors.Is(err, service.ErrSyncRunning),
+		errors.Is(err, service.ErrNotConnected),
+		errors.Is(err, service.ErrNoSecrets):
+		p.Errors["form"] = err.Error()
+	case errors.As(err, new(*service.SyncError)):
 		p.Errors["form"] = err.Error()
 	default:
 		return false

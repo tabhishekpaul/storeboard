@@ -1,98 +1,108 @@
 package view
 
-import "github.com/tabhishekpaul/storeboard/internal/service"
+import (
+	"time"
+
+	"github.com/tabhishekpaul/storeboard/internal/service"
+)
 
 // AppRow is an app plus what the viewer may do with it.
 type AppRow struct {
 	service.AppView
-	CanDelete bool
+	CanEdit bool
 }
 
-// AppForm holds sticky form values.
-type AppForm struct {
-	Platform, StoreID, Name, Attrs string
+// AppsData is everything the apps page shows.
+type AppsData struct {
+	Apps      []AppRow
+	Conns     []service.ConnectionView
+	CanSync   bool
+	Now       time.Time
+	Connected int
 }
 
-templ AppsPage(p Page, apps []AppRow, f AppForm) {
+func lastSync(d AppsData) int64 {
+	var last int64
+	for _, c := range d.Conns {
+		last = max(last, c.LastSyncAt)
+	}
+	return last
+}
+
+templ AppsPage(p Page, d AppsData) {
 	@Layout(p) {
-		@PageHeader("Apps", "Apps you track across the App Store and Google Play.") {
-			if p.Can("apps:create", "app") {
-				<a href="#add" class="btn primary">
-					@icon("plus")
-					Track an app
-				</a>
+		@PageHeader("Apps", "Discovered automatically from your connected store accounts.") {
+			if lastSync(d) > 0 {
+				<span class="date-pill">
+					@icon("clock")
+					Synced { ago(lastSync(d), d.Now) }
+				</span>
+			}
+			if d.CanSync && d.Connected > 0 {
+				<form method="post" action="/apps/sync" hx-boost="false">
+					@CSRFField(p)
+					<button type="submit" class="btn primary">
+						@icon("refresh")
+						Sync now
+					</button>
+				</form>
 			}
 		}
-		if p.Can("apps:create", "app") {
-			@appForm(p, f)
+		if d.Connected == 0 {
+			@connectCallout(p)
 		}
-		<section class="card flush">
-			if len(apps) == 0 {
-				<div class="empty">
-					@icon("apps")
-					<p>No apps yet{ emptyHint(p) }</p>
-				</div>
-			} else {
+		if len(d.Apps) > 0 {
+			<section class="card flush">
 				<table class="table">
 					<thead>
-						<tr><th>App</th><th>Platform</th><th>Store ID</th><th>Attributes</th><th>Added</th><th class="right"><span class="sr-only">Actions</span></th></tr>
+						<tr><th>App</th><th>Platform</th><th>Source</th><th>Attributes</th><th>Status</th><th class="right"><span class="sr-only">Actions</span></th></tr>
 					</thead>
 					<tbody>
-						for _, a := range apps {
-							@appRow(p, a)
+						for _, a := range d.Apps {
+							@AppRowView(a)
 						}
 					</tbody>
 				</table>
-			}
-		</section>
+			</section>
+		} else if d.Connected > 0 {
+			<section class="card empty">
+				@icon("apps")
+				<p>No apps yet{ noAppsHint(p) }</p>
+			</section>
+		}
 	}
 }
 
-func emptyHint(p Page) string {
-	if p.Can("apps:create", "app") {
-		return ". Add one above to start tracking."
+func noAppsHint(p Page) string {
+	if p.Can("settings:manage", "settings") {
+		return ". Run a sync, or check the connection on the Integrations page."
 	}
 	return ", or none that you have access to."
 }
 
-templ appForm(p Page, f AppForm) {
-	<section class="card form-card" id="add">
-		<header class="card-head"><h2>Track an app</h2></header>
-		<form method="post" action="/apps" class="grid-form" hx-boost="false">
-			@CSRFField(p)
-			<label class="field">
-				<span>Platform</span>
-				<select name="platform">
-					<option value="ios" selected?={ f.Platform != "android" }>iOS · App Store</option>
-					<option value="android" selected?={ f.Platform == "android" }>Android · Google Play</option>
-				</select>
-				@FieldError(p, "platform")
-			</label>
-			<label class="field">
-				<span>Store ID</span>
-				<input name="store_id" value={ f.StoreID } placeholder="284882215 or com.example.app" required/>
-				@FieldError(p, "store_id")
-			</label>
-			<label class="field">
-				<span>Display name</span>
-				<input name="name" value={ f.Name } placeholder="My App" required/>
-				@FieldError(p, "name")
-			</label>
-			<label class="field wide">
-				<span>Attributes <small class="muted">JSON, used by ABAC policies</small></span>
-				<input name="attributes" value={ f.Attrs } placeholder={ `{"team":"growth","tags":["games"]}` } class="mono"/>
-				@FieldError(p, "attributes")
-			</label>
-			<div class="form-actions wide">
-				<button type="submit" class="btn primary">Add app</button>
-			</div>
-		</form>
+templ connectCallout(p Page) {
+	<section class="card insight connect">
+		<span class="pill-label">
+			@icon("link")
+			Connect your stores
+		</span>
+		<p class="insight-text">Storeboard finds your apps through the <em>Google Play</em> and <em>App Store Connect</em> APIs. No typing store IDs.</p>
+		if p.Can("settings:manage", "settings") {
+			<a href="/admin/integrations" class="btn light">Set up integrations</a>
+		} else {
+			<p>Ask an admin to connect Google Play or App Store Connect.</p>
+		}
 	</section>
 }
 
-templ appRow(p Page, a AppRow) {
-	<tr>
-		<td><strong>{ a.Name }</strong></td>
+func appRowID(a AppRow) string { return "app-" + id(a.ID) }
+
+templ AppRowView(a AppRow) {
+	<tr id={ appRowID(a) } class={ templ.KV("dim", a.Hidden == 1 || a.Removed()) }>
+		<td>
+			<strong>{ a.Name }</strong>
+			<div class="muted small mono">{ appSubtitle(a) }</div>
+		</td>
 		<td>
 			if a.Platform == "ios" {
 				<span class="badge ios">iOS</span>
@@ -100,17 +110,56 @@ templ appRow(p Page, a AppRow) {
 				<span class="badge android">Android</span>
 			}
 		</td>
-		<td class="mono">{ a.StoreID }</td>
+		<td class="muted small">{ a.SourceLabel() }</td>
 		<td>@attrChips(a.Attrs)</td>
-		<td class="muted small">{ unix(a.CreatedAt) }</td>
-		<td class="right">
-			if a.CanDelete {
-				<button type="button" class="icon-btn danger" aria-label={ "Delete " + a.Name }
-					hx-post={ "/apps/" + id(a.ID) + "/delete" } hx-confirm={ "Stop tracking " + a.Name + "? Its history will be deleted." }
-					hx-target="closest tr" hx-swap="outerHTML">
-					@icon("trash")
-				</button>
+		<td>
+			switch {
+				case a.Removed():
+					<span class="badge off" title="The store account no longer lists this app">Not in store</span>
+				case a.Hidden == 1:
+					<span class="badge">Hidden</span>
+				default:
+					<span class="badge on">Active</span>
 			}
+		</td>
+		<td class="right nowrap">
+			if a.CanEdit {
+				<button type="button" class="btn ghost small" hx-get={ "/apps/" + id(a.ID) + "/edit" } hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+				if a.Hidden == 1 {
+					<button type="button" class="btn ghost small" hx-post={ "/apps/" + id(a.ID) + "/show" } hx-target="closest tr" hx-swap="outerHTML">Show</button>
+				} else {
+					<button type="button" class="btn ghost small" hx-post={ "/apps/" + id(a.ID) + "/hide" } hx-target="closest tr" hx-swap="outerHTML">Hide</button>
+				}
+			}
+		</td>
+	</tr>
+}
+
+func appSubtitle(a AppRow) string {
+	if a.Platform == "ios" && a.BundleID != "" {
+		return a.BundleID + " · " + a.StoreID
+	}
+	return a.StoreID
+}
+
+// AppEditRow is the inline attribute editor that replaces a row.
+templ AppEditRow(a AppRow, attrs, errMsg string) {
+	<tr id={ appRowID(a) } class="editing">
+		<td colspan="6">
+			<form class="inline-edit" hx-post={ "/apps/" + id(a.ID) + "/attributes" } hx-target="closest tr" hx-swap="outerHTML">
+				<div class="inline-edit-head">
+					<strong>{ a.Name }</strong>
+					<span class="muted small">ABAC attributes. <code>platform</code> and <code>source</code> are added automatically.</span>
+				</div>
+				<input name="attributes" value={ attrs } class="mono" placeholder={ `{"team":"growth","tags":["games"]}` } aria-label={ "Attributes for " + a.Name } autofocus/>
+				if errMsg != "" {
+					<p class="field-error">{ errMsg }</p>
+				}
+				<div class="row">
+					<button type="submit" class="btn primary small">Save</button>
+					<button type="button" class="btn ghost small" hx-get={ "/apps/" + id(a.ID) + "/row" } hx-target="closest tr" hx-swap="outerHTML">Cancel</button>
+				</div>
+			</form>
 		</td>
 	</tr>
 }

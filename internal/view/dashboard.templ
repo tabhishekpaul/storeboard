@@ -34,9 +34,9 @@ templ Dashboard(p Page, d DashboardView) {
 				@icon("clock")
 				Last { id(service.DailyDays) } days · UTC
 			</span>
-			if p.Can("apps:create", "app") {
-				<a href="/apps#add" class="btn primary">
-					Track an app
+			if p.Can("settings:manage", "settings") {
+				<a href="/admin/integrations" class="btn primary">
+					Store connections
 					@icon("arrow")
 				</a>
 			}
@@ -184,15 +184,15 @@ templ insightCard(p Page, d DashboardView) {
 			Next step
 		</span>
 		if d.TotalApps() == 0 {
-			<p class="insight-text">Track your <em>first app</em> to start collecting ranks, ratings and reviews.</p>
-			if p.Can("apps:create", "app") {
-				<a href="/apps#add" class="btn light">Add an app</a>
+			<p class="insight-text">Connect <em>Google Play</em> or <em>App Store Connect</em> and your apps appear automatically.</p>
+			if p.Can("settings:manage", "settings") {
+				<a href="/admin/integrations" class="btn light">Connect stores</a>
 			}
 		} else if d.ActivePolicies == 0 && p.Can("policies:manage", "policy") {
 			<p class="insight-text">Scope access with <em>ABAC policies</em>, e.g. let each team see only its own apps.</p>
 			<a href="/admin/policies" class="btn light">Write a policy</a>
 		} else {
-			<p class="insight-text">You're tracking <em>{ id(d.TotalApps()) } { plural(d.TotalApps(), "app", "apps") }</em>. Store sync jobs arrive in the next milestone.</p>
+			<p class="insight-text">You're tracking <em>{ id(d.TotalApps()) } { plural(d.TotalApps(), "app", "apps") }</em> synced from your store accounts. Listing health, conversion and reviews come next.</p>
 		}
 		<div class="progress-dots" aria-hidden="true">
 			for i := range 10 {

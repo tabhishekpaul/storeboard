@@ -1,0 +1,161 @@
+package view
+
+import (
+	"time"
+
+	"github.com/tabhishekpaul/storeboard/internal/service"
+)
+
+// IntegrationForm keeps non-secret form values after a validation error.
+// Secrets (keys) are never echoed back into the page.
+type IntegrationForm struct {
+	IssuerID, KeyID string
+}
+
+templ IntegrationsPage(p Page, conns []service.ConnectionView, f IntegrationForm, now time.Time) {
+	@Layout(p) {
+		@PageHeader("Integrations", "Connect store accounts. Storeboard discovers your apps through their APIs and re-syncs every 6 hours.") {
+		}
+		@AdminNav(p)
+		<div class="integration-grid">
+			for _, c := range conns {
+				@connectionCard(p, c, f, now)
+			}
+		</div>
+		@Note("Security:", "key") {
+			Keys are encrypted with AES-256-GCM before they are stored and are never shown again. Storeboard only reads from the stores.
+		}
+	}
+}
+
+func connStatus(c service.ConnectionView) (label, class string) {
+	switch {
+	case !c.Connected:
+		return "Not connected", "badge"
+	case c.Status == "error":
+		return "Error", "badge off"
+	case c.Status == "ok":
+		return "Connected", "badge on"
+	}
+	return "Pending", "badge"
+}
+
+templ connectionCard(p Page, c service.ConnectionView, f IntegrationForm, now time.Time) {
+	<section class="card integration" id={ "conn-" + c.Provider }>
+		<header class="card-head">
+			<div class="row">
+				<span class={ "provider-icon", c.Provider }>
+					if c.Provider == service.ProviderGooglePlay {
+						@icon("play")
+					} else {
+						@icon("store")
+					}
+				</span>
+				<h2>{ c.Label() }</h2>
+			</div>
+			{{ label, class := connStatus(c) }}
+			<span class={ class }>{ label }</span>
+		</header>
+		if c.Connected {
+			<dl class="kv">
+				if c.Provider == service.ProviderGooglePlay {
+					<dt>Account</dt>
+					<dd class="mono small truncate" title={ c.Config["client_email"] }>{ c.Config["client_email"] }</dd>
+				} else {
+					<dt>Issuer ID</dt>
+					<dd class="mono small truncate">{ c.Config["issuer_id"] }</dd>
+					<dt>Key ID</dt>
+					<dd class="mono small">{ c.Config["key_id"] }</dd>
+				}
+				<dt>Apps</dt>
+				<dd>{ id(c.AppCount) }</dd>
+				<dt>Last sync</dt>
+				<dd>
+					if c.LastSyncAt > 0 {
+						{ ago(c.LastSyncAt, now) }
+					} else {
+						never
+					}
+				</dd>
+			</dl>
+			if c.LastError != "" {
+				<div class="note deny">
+					@icon("x")
+					<p><strong>Last sync failed:</strong>{ " " }{ c.LastError }</p>
+				</div>
+			}
+			<div class="row conn-actions">
+				<form method="post" action={ templ.SafeURL("/admin/integrations/" + c.Provider + "/sync") } hx-boost="false">
+					@CSRFField(p)
+					<button type="submit" class="btn small">
+						@icon("refresh")
+						Sync now
+					</button>
+				</form>
+				<form method="post" action={ templ.SafeURL("/admin/integrations/" + c.Provider + "/disconnect") } hx-boost="false">
+					@CSRFField(p)
+					<button type="submit" class="btn danger small">Disconnect</button>
+				</form>
+			</div>
+		}
+		<details class="conn-form" open?={ !c.Connected || p.Err(c.Provider) != "" }>
+			<summary class="btn ghost small">
+				if c.Connected {
+					Replace credentials
+				} else {
+					Connect
+				}
+			</summary>
+			if c.Provider == service.ProviderGooglePlay {
+				@playForm(p)
+			} else {
+				@appStoreForm(p, f)
+			}
+		</details>
+	</section>
+}
+
+templ playForm(p Page) {
+	<form method="post" action="/admin/integrations/google_play" class="stack" hx-boost="false">
+		@CSRFField(p)
+		<label class="field">
+			<span>Service account JSON key</span>
+			<textarea name="service_account" rows="6" class="mono" placeholder={ `{"type": "service_account", "client_email": "…", "private_key": "…"}` } required autocomplete="off" spellcheck="false"></textarea>
+		</label>
+		@FieldError(p, service.ProviderGooglePlay)
+		<button type="submit" class="btn primary">Save and sync</button>
+		<ol class="steps">
+			<li>In Google Cloud, create a service account and download a JSON key.</li>
+			<li>Enable the <strong>Google Play Developer Reporting API</strong> in that Cloud project.</li>
+			<li>In Play Console → Users and permissions, invite the service account's email and give it access to your apps.</li>
+			<li>Paste the JSON key above.</li>
+		</ol>
+	</form>
+}
+
+templ appStoreForm(p Page, f IntegrationForm) {
+	<form method="post" action="/admin/integrations/app_store" class="stack" hx-boost="false">
+		@CSRFField(p)
+		<div class="row">
+			<label class="field grow">
+				<span>Issuer ID</span>
+				<input name="issuer_id" value={ f.IssuerID } class="mono" placeholder="57246542-96fe-1a63-e053-…" required autocomplete="off"/>
+			</label>
+			<label class="field grow">
+				<span>Key ID</span>
+				<input name="key_id" value={ f.KeyID } class="mono" placeholder="2X9R4HXF34" required autocomplete="off"/>
+			</label>
+		</div>
+		<label class="field">
+			<span>Private key (.p8 file contents)</span>
+			<textarea name="private_key" rows="5" class="mono" placeholder="-----BEGIN PRIVATE KEY-----" required autocomplete="off" spellcheck="false"></textarea>
+		</label>
+		@FieldError(p, service.ProviderAppStore)
+		<button type="submit" class="btn primary">Save and sync</button>
+		<ol class="steps">
+			<li>In App Store Connect, open Users and Access → Integrations → App Store Connect API.</li>
+			<li>Generate a team key with the <strong>Developer</strong> role or higher. Sales reports will also need the <strong>Sales</strong> role.</li>
+			<li>Copy the Issuer ID and Key ID, download the .p8 file (Apple lets you download it once), and paste its contents above.</li>
+		</ol>
+	</form>
+}

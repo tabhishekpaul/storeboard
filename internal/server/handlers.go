@@ -103,7 +103,7 @@ func (s *Server) dashboard(c fiber.Ctx) error {
 
 // ---------------------------------------------------------------- apps
 
-func (s *Server) visibleApps(c fiber.Ctx) ([]view.AppRow, error) {
+func (s *Server) appRows(c fiber.Ctx) ([]view.AppRow, error) {
 	apps, err := s.svc.ListApps(c.Context())
 	if err != nil {
 		return nil, err
@@ -114,7 +114,11 @@ func (s *Server) visibleApps(c fiber.Ctx) ([]view.AppRow, error) {
 		if !s.can(c, authz.AppsRead, res) {
 			continue // ABAC: hide apps the user may not see
 		}
-		rows = append(rows, view.AppRow{AppView: a, CanDelete: s.can(c, authz.AppsDelete, res)})
+		canEdit := s.can(c, authz.AppsUpdate, res)
+		if a.Hidden == 1 && !canEdit {
+			continue // hidden apps are only visible to editors
+		}
+		rows = append(rows, view.AppRow{AppView: a, CanEdit: canEdit})
 	}
 	return rows, nil
 }
@@ -123,62 +127,199 @@ func (s *Server) appsList(c fiber.Ctx) error {
 	if err := s.authorize(c, authz.AppsRead, authz.Resource{Type: authz.ResApp}); err != nil {
 		return err
 	}
-	rows, err := s.visibleApps(c)
+	rows, err := s.appRows(c)
 	if err != nil {
 		return err
 	}
-	return render(c, fiber.StatusOK, view.AppsPage(s.page(c, "Apps", "apps"), rows, view.AppForm{}))
-}
-
-func (s *Server) appsCreate(c fiber.Ctx) error {
-	f := view.AppForm{
-		Platform: c.FormValue("platform"), StoreID: c.FormValue("store_id"),
-		Name: c.FormValue("name"), Attrs: c.FormValue("attributes"),
-	}
-	p := s.page(c, "Apps", "apps")
-	attrs, err := service.ParseAttributes("attributes", f.Attrs)
-	if err == nil {
-		// Authorize against the app as it would exist, so policies can
-		// restrict which attributes (e.g. team) a user may create apps for.
-		res := service.AppView{Attrs: attrs}
-		res.Platform = f.Platform
-		if err = s.authorize(c, authz.AppsCreate, res.Resource()); err != nil {
-			return err
-		}
-		_, err = s.svc.CreateApp(c.Context(), s.actor(c), service.AppInput{
-			Platform: f.Platform, StoreID: f.StoreID, Name: f.Name, Attrs: attrs,
-		})
-	}
+	conns, err := s.svc.Connections(c.Context())
 	if err != nil {
-		if !formError(&p, err) {
-			return err
-		}
-		rows, lerr := s.visibleApps(c)
-		if lerr != nil {
-			return lerr
-		}
-		return render(c, fiber.StatusUnprocessableEntity, view.AppsPage(p, rows, f))
+		return err
 	}
-	s.setFlash(c, "Now tracking "+strings.TrimSpace(f.Name)+".")
-	return redirect(c, "/apps")
+	d := view.AppsData{
+		Apps: rows, Conns: conns, Now: time.Now(),
+		CanSync: s.can(c, authz.SettingsManage, authz.Resource{Type: authz.ResSettings}),
+	}
+	for _, cn := range conns {
+		if cn.Connected {
+			d.Connected++
+		}
+	}
+	return render(c, fiber.StatusOK, view.AppsPage(s.page(c, "Apps", "apps"), d))
 }
 
-func (s *Server) appsDelete(c fiber.Ctx) error {
+// editableApp loads an app and checks apps:update on it.
+func (s *Server) editableApp(c fiber.Ctx) (view.AppRow, error) {
 	app, err := s.svc.GetApp(c.Context(), paramID(c))
 	if err != nil {
+		return view.AppRow{}, err
+	}
+	if err := s.authorize(c, authz.AppsUpdate, app.Resource()); err != nil {
+		return view.AppRow{}, err
+	}
+	return view.AppRow{AppView: app, CanEdit: true}, nil
+}
+
+func (s *Server) appRow(c fiber.Ctx) error {
+	row, err := s.editableApp(c)
+	if err != nil {
 		return err
 	}
-	if err := s.authorize(c, authz.AppsDelete, app.Resource()); err != nil {
+	return render(c, fiber.StatusOK, view.AppRowView(row))
+}
+
+func (s *Server) appEdit(c fiber.Ctx) error {
+	row, err := s.editableApp(c)
+	if err != nil {
 		return err
 	}
-	if err := s.svc.DeleteApp(c.Context(), s.actor(c), app.ID); err != nil {
+	attrs := row.AttrsJSON()
+	if attrs == "{}" {
+		attrs = ""
+	}
+	return render(c, fiber.StatusOK, view.AppEditRow(row, attrs, ""))
+}
+
+func (s *Server) appAttributes(c fiber.Ctx) error {
+	row, err := s.editableApp(c)
+	if err != nil {
 		return err
 	}
-	if c.Get("HX-Request") == "true" {
-		return c.SendString("") // htmx removes the row
+	raw := c.FormValue("attributes")
+	attrs, err := service.ParseAttributes("attributes", raw)
+	if err == nil {
+		// Re-authorize against the new attributes: a policy may forbid
+		// moving an app to another team.
+		next := row.AppView
+		next.Attrs = attrs
+		if err = s.authorize(c, authz.AppsUpdate, next.Resource()); err != nil {
+			return err
+		}
+		err = s.svc.UpdateAppAttributes(c.Context(), s.actor(c), row.ID, attrs)
 	}
-	s.setFlash(c, "Stopped tracking "+app.Name+".")
+	if err != nil {
+		msg := userMessage(err)
+		if msg == "" {
+			return err
+		}
+		return render(c, fiber.StatusOK, view.AppEditRow(row, raw, msg))
+	}
+	return s.appRow(c)
+}
+
+func (s *Server) appHide(c fiber.Ctx) error { return s.setAppHidden(c, true) }
+func (s *Server) appShow(c fiber.Ctx) error { return s.setAppHidden(c, false) }
+
+func (s *Server) setAppHidden(c fiber.Ctx, hidden bool) error {
+	row, err := s.editableApp(c)
+	if err != nil {
+		return err
+	}
+	if err := s.svc.SetAppHidden(c.Context(), s.actor(c), row.ID, hidden); err != nil {
+		return err
+	}
+	if c.Get("HX-Request") != "true" {
+		return redirect(c, "/apps")
+	}
+	return s.appRow(c)
+}
+
+func (s *Server) appsSync(c fiber.Ctx) error {
+	if err := s.authorize(c, authz.SettingsManage, authz.Resource{Type: authz.ResSettings}); err != nil {
+		return err
+	}
+	results, err := s.svc.SyncAll(c.Context(), s.actor(c))
+	var parts []string
+	for _, r := range results {
+		parts = append(parts, r.Summary())
+	}
+	if err != nil {
+		parts = append(parts, err.Error())
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "No stores are connected.")
+	}
+	s.setFlash(c, strings.Join(parts, " "))
 	return redirect(c, "/apps")
+}
+
+// ---------------------------------------------------------------- admin: integrations
+
+func (s *Server) renderIntegrations(c fiber.Ctx, p view.Page, status int, f view.IntegrationForm) error {
+	conns, err := s.svc.Connections(c.Context())
+	if err != nil {
+		return err
+	}
+	return render(c, status, view.IntegrationsPage(p, conns, f, time.Now()))
+}
+
+func (s *Server) integrations(c fiber.Ctx) error {
+	if err := s.authorize(c, authz.SettingsManage, authz.Resource{Type: authz.ResSettings}); err != nil {
+		return err
+	}
+	return s.renderIntegrations(c, s.adminPage(c, "Integrations", "integrations"), fiber.StatusOK, view.IntegrationForm{})
+}
+
+func (s *Server) integrationConnect(c fiber.Ctx) error {
+	if err := s.authorize(c, authz.SettingsManage, authz.Resource{Type: authz.ResSettings}); err != nil {
+		return err
+	}
+	prov := c.Params("provider")
+	f := view.IntegrationForm{IssuerID: c.FormValue("issuer_id"), KeyID: c.FormValue("key_id")}
+	var (
+		res service.SyncResult
+		err error
+	)
+	switch prov {
+	case service.ProviderAppStore:
+		res, err = s.svc.ConnectAppStore(c.Context(), s.actor(c), f.IssuerID, f.KeyID, c.FormValue("private_key"))
+	case service.ProviderGooglePlay:
+		res, err = s.svc.ConnectGooglePlay(c.Context(), s.actor(c), c.FormValue("service_account"))
+	default:
+		return fiber.ErrNotFound
+	}
+	var ve *service.ValidationError
+	if errors.As(err, &ve) {
+		p := s.adminPage(c, "Integrations", "integrations")
+		p.Errors[ve.Field] = ve.Msg
+		return s.renderIntegrations(c, p, fiber.StatusUnprocessableEntity, f)
+	}
+	var se *service.SyncError
+	switch {
+	case errors.As(err, &se):
+		// Credentials are saved; the card shows the error.
+		s.setFlash(c, "Saved, but the first sync failed. See the details below.")
+	case err != nil:
+		return err
+	default:
+		s.setFlash(c, "Connected. "+res.Summary())
+	}
+	return redirect(c, "/admin/integrations")
+}
+
+func (s *Server) integrationSync(c fiber.Ctx) error {
+	if err := s.authorize(c, authz.SettingsManage, authz.Resource{Type: authz.ResSettings}); err != nil {
+		return err
+	}
+	res, err := s.svc.SyncProvider(c.Context(), s.actor(c), c.Params("provider"))
+	if err != nil {
+		msg := userMessage(err)
+		if msg == "" {
+			return err
+		}
+		s.setFlash(c, msg)
+	} else {
+		s.setFlash(c, res.Summary())
+	}
+	return redirect(c, "/admin/integrations")
+}
+
+func (s *Server) integrationDisconnect(c fiber.Ctx) error {
+	if err := s.authorize(c, authz.SettingsManage, authz.Resource{Type: authz.ResSettings}); err != nil {
+		return err
+	}
+	prov := c.Params("provider")
+	err := s.svc.Disconnect(c.Context(), s.actor(c), prov)
+	return s.flashResult(c, err, service.ProviderLabel(prov)+" disconnected. Its apps are kept.", "/admin/integrations")
 }
 
 // ---------------------------------------------------------------- admin: users
@@ -563,24 +704,33 @@ type appResponse struct {
 	ID         int64          `json:"id"`
 	Platform   string         `json:"platform"`
 	StoreID    string         `json:"store_id"`
+	BundleID   string         `json:"bundle_id,omitzero"`
 	Name       string         `json:"name"`
+	Source     string         `json:"source"`
+	Hidden     bool           `json:"hidden"`
+	InStore    bool           `json:"in_store"`
 	Attributes map[string]any `json:"attributes,omitzero"`
 	CreatedAt  time.Time      `json:"created_at"`
+	SyncedAt   time.Time      `json:"synced_at,omitzero"`
 }
 
 func (s *Server) apiApps(c fiber.Ctx) error {
 	if err := s.authorize(c, authz.AppsRead, authz.Resource{Type: authz.ResApp}); err != nil {
 		return err
 	}
-	rows, err := s.visibleApps(c)
+	rows, err := s.appRows(c)
 	if err != nil {
 		return err
 	}
 	out := make([]appResponse, len(rows))
 	for i, r := range rows {
 		out[i] = appResponse{
-			ID: r.ID, Platform: r.Platform, StoreID: r.StoreID, Name: r.Name,
+			ID: r.ID, Platform: r.Platform, StoreID: r.StoreID, BundleID: r.BundleID, Name: r.Name,
+			Source: r.Source, Hidden: r.Hidden == 1, InStore: !r.Removed(),
 			Attributes: r.Attrs, CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+		}
+		if r.SyncedAt.Valid {
+			out[i].SyncedAt = time.Unix(r.SyncedAt.Int64, 0).UTC()
 		}
 	}
 	return c.JSON(map[string]any{"apps": out})

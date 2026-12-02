@@ -3,6 +3,7 @@
 //	storeboard serve   [-config data/config.json]
 //	storeboard migrate [-config data/config.json]
 //	storeboard user create -email a@b.c -name "A B" [-role admin] [-role viewer]  (password on stdin)
+//	storeboard sync    [-config data/config.json]   (sync apps from connected stores now)
 //	storeboard version
 package main
 
@@ -22,6 +23,7 @@ import (
 
 	"github.com/tabhishekpaul/storeboard/internal/config"
 	"github.com/tabhishekpaul/storeboard/internal/jobs"
+	"github.com/tabhishekpaul/storeboard/internal/secrets"
 	"github.com/tabhishekpaul/storeboard/internal/server"
 	"github.com/tabhishekpaul/storeboard/internal/service"
 	"github.com/tabhishekpaul/storeboard/internal/store"
@@ -42,6 +44,7 @@ func usage() error {
   storeboard serve   [-config path]
   storeboard migrate [-config path]
   storeboard user create -email EMAIL -name NAME [-role ROLE]...   (password read from stdin)
+  storeboard sync    [-config path]   (sync apps from connected stores now)
   storeboard version`)
 }
 
@@ -54,6 +57,8 @@ func run(args []string) error {
 		return cmdServe(args[1:])
 	case "migrate":
 		return cmdMigrate(args[1:])
+	case "sync":
+		return cmdSync(args[1:])
 	case "user":
 		if len(args) < 2 || args[1] != "create" {
 			return usage()
@@ -100,6 +105,10 @@ func open(ctx context.Context, fs *flag.FlagSet, args []string) (*env, error) {
 		db.Close()
 		return nil, err
 	}
+	if svc.Secrets, err = secrets.Load(os.Getenv("STOREBOARD_SECRET_KEY"), cfg.SecretKeyFile()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &env{cfg: cfg, log: log, db: db, svc: svc}, nil
 }
 
@@ -123,7 +132,7 @@ func cmdServe(args []string) error {
 	}
 	defer e.db.Close()
 
-	sched, err := jobs.Start(ctx, e.svc, e.log)
+	sched, err := jobs.Start(ctx, e.svc, e.log, e.cfg.Sync.Interval.Std())
 	if err != nil {
 		return err
 	}
@@ -152,6 +161,23 @@ func cmdMigrate(args []string) error {
 	defer e.db.Close()
 	e.log.Info("database is up to date", "path", e.cfg.Database.Path)
 	return nil
+}
+
+func cmdSync(args []string) error {
+	ctx := context.Background()
+	e, err := open(ctx, flag.NewFlagSet("sync", flag.ExitOnError), args)
+	if err != nil {
+		return err
+	}
+	defer e.db.Close()
+	results, err := e.svc.SyncAll(ctx, service.Actor{Email: "cli", System: true})
+	for _, r := range results {
+		fmt.Println(r.Summary())
+	}
+	if len(results) == 0 && err == nil {
+		fmt.Println("No stores are connected. Connect them in Admin → Integrations.")
+	}
+	return err
 }
 
 type multiFlag []string

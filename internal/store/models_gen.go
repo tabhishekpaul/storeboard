@@ -16,6 +16,12 @@ type App struct {
 	Attributes string
 	CreatedBy  sql.NullInt64
 	CreatedAt  int64
+	Source     string
+	BundleID   string
+	ExternalID string
+	Hidden     int64
+	SyncedAt   sql.NullInt64
+	RemovedAt  sql.NullInt64
 }
 
 type AuditLog struct {
@@ -67,6 +73,20 @@ type Session struct {
 	CreatedAt  int64
 	LastSeenAt int64
 	ExpiresAt  int64
+}
+
+type StoreConnection struct {
+	ID         int64
+	Provider   string
+	Config     string
+	Secret     []byte
+	Status     string
+	LastError  string
+	LastSyncAt sql.NullInt64
+	AppCount   int64
+	CreatedBy  sql.NullInt64
+	CreatedAt  int64
+	UpdatedAt  int64
 }
 
 type User struct {

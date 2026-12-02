@@ -1,5 +1,6 @@
 // Package jobs schedules background work with gocron. Store sync jobs
-// (rank, review and report pulls) will be registered here.
+// discover apps from connected store accounts; listing, funnel-metric and
+// review pulls for those apps will be registered here too.
 package jobs
 
 import (
@@ -13,7 +14,7 @@ import (
 )
 
 // Start registers jobs and starts the scheduler. Call Shutdown on exit.
-func Start(ctx context.Context, svc *service.Service, log *slog.Logger) (gocron.Scheduler, error) {
+func Start(ctx context.Context, svc *service.Service, log *slog.Logger, syncEvery time.Duration) (gocron.Scheduler, error) {
 	s, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
 	if err != nil {
 		return nil, err
@@ -31,6 +32,24 @@ func Start(ctx context.Context, svc *service.Service, log *slog.Logger) (gocron.
 			}
 		}),
 		gocron.WithName("purge-sessions"),
+		gocron.WithSingletonMode(gocron.LimitModeReschedule),
+		gocron.WithStartAt(gocron.WithStartImmediately()),
+	)
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.NewJob(
+		gocron.DurationJob(syncEvery),
+		gocron.NewTask(func() {
+			results, err := svc.SyncAll(ctx, service.Actor{Email: "scheduler", System: true})
+			for _, r := range results {
+				log.Info("store sync", "provider", r.Provider, "seen", r.Seen, "added", r.Added, "removed", r.Removed)
+			}
+			if err != nil {
+				log.Warn("store sync", "err", err)
+			}
+		}),
+		gocron.WithName("sync-apps"),
 		gocron.WithSingletonMode(gocron.LimitModeReschedule),
 		gocron.WithStartAt(gocron.WithStartImmediately()),
 	)

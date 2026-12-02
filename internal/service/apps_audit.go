@@ -3,9 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
-	"regexp"
 	"strconv"
-	"strings"
 
 	"github.com/tabhishekpaul/storeboard/internal/authz"
 	"github.com/tabhishekpaul/storeboard/internal/jsonx"
@@ -23,33 +21,21 @@ func (a AppView) AttrsJSON() string { return attrsString(a.Attrs) }
 
 // Resource returns the app as an authorization resource.
 func (a AppView) Resource() authz.Resource {
-	return authz.Resource{Type: authz.ResApp, ID: strconv.FormatInt(a.ID, 10), Attrs: withPlatform(a.Attrs, a.Platform)}
-}
-
-// withPlatform exposes the platform column as a resource attribute too, so
-// policies can match on $resource.platform.
-func withPlatform(attrs map[string]any, platform string) map[string]any {
-	m := make(map[string]any, len(attrs)+1)
-	for k, v := range attrs {
+	m := make(map[string]any, len(a.Attrs)+2)
+	for k, v := range a.Attrs {
 		m[k] = v
 	}
-	m["platform"] = platform
-	return m
+	// Derived attributes, so policies can match $resource.platform/source.
+	m["platform"] = a.Platform
+	m["source"] = a.Source
+	return authz.Resource{Type: authz.ResApp, ID: strconv.FormatInt(a.ID, 10), Attrs: m}
 }
 
-var (
-	appleIDRe     = regexp.MustCompile(`^[0-9]{6,12}$`)
-	androidPkgRe  = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$`)
-	errBadPlatfrm = invalid("platform", "must be ios or android")
-)
+// Removed reports whether the store account no longer lists the app.
+func (a AppView) Removed() bool { return a.RemovedAt.Valid }
 
-// AppInput is the editable part of an app.
-type AppInput struct {
-	Platform string
-	StoreID  string
-	Name     string
-	Attrs    map[string]any
-}
+// SourceLabel names where the app came from.
+func (a AppView) SourceLabel() string { return ProviderLabel(a.Source) }
 
 // ListApps returns all apps. Callers filter by authorization.
 func (s *Service) ListApps(ctx context.Context) ([]AppView, error) {
@@ -75,54 +61,39 @@ func (s *Service) GetApp(ctx context.Context, id int64) (AppView, error) {
 	return AppView{App: r, Attrs: attrs}, err
 }
 
-// CreateApp starts tracking an app.
-func (s *Service) CreateApp(ctx context.Context, a Actor, in AppInput) (store.App, error) {
-	in.StoreID = strings.TrimSpace(in.StoreID)
-	in.Name = strings.TrimSpace(in.Name)
-	switch in.Platform {
-	case "ios":
-		if !appleIDRe.MatchString(in.StoreID) {
-			return store.App{}, invalid("store_id", "Apple app IDs are numeric, e.g. 284882215")
+// UpdateAppAttributes replaces an app's ABAC attributes (e.g. team, tags).
+// "platform" and "source" are derived and cannot be set.
+func (s *Service) UpdateAppAttributes(ctx context.Context, a Actor, id int64, attrs map[string]any) error {
+	for _, k := range []string{"platform", "source"} {
+		if _, ok := attrs[k]; ok {
+			return invalid("attributes", "%q is set automatically", k)
 		}
-	case "android":
-		if !androidPkgRe.MatchString(in.StoreID) {
-			return store.App{}, invalid("store_id", "Android package names look like com.example.app")
-		}
-	default:
-		return store.App{}, errBadPlatfrm
 	}
-	if in.Name == "" {
-		return store.App{}, invalid("name", "is required")
-	}
-	var app store.App
-	err := s.DB.InTx(ctx, func(q *store.Queries) error {
-		var err error
-		app, err = q.CreateApp(ctx, store.CreateAppParams{
-			Platform: in.Platform, StoreID: in.StoreID, Name: in.Name,
-			Attributes: attrsString(in.Attrs), CreatedBy: nullInt(a.ID), CreatedAt: s.now(),
-		})
-		if err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") {
-				return invalid("store_id", "this app is already tracked")
-			}
-			return err
-		}
-		return s.audit(ctx, q, a, "app.create", authz.ResApp, app.ID, map[string]any{"platform": in.Platform, "store_id": in.StoreID})
-	})
-	return app, err
-}
-
-// DeleteApp stops tracking an app.
-func (s *Service) DeleteApp(ctx context.Context, a Actor, id int64) error {
 	return s.DB.InTx(ctx, func(q *store.Queries) error {
-		app, err := q.GetApp(ctx, id)
-		if err != nil {
+		if _, err := q.GetApp(ctx, id); err != nil {
 			return notFound(err)
 		}
-		if err := q.DeleteApp(ctx, id); err != nil {
+		if err := q.UpdateAppAttributes(ctx, store.UpdateAppAttributesParams{Attributes: attrsString(attrs), ID: id}); err != nil {
 			return err
 		}
-		return s.audit(ctx, q, a, "app.delete", authz.ResApp, id, map[string]any{"name": app.Name})
+		return s.audit(ctx, q, a, "app.attributes", authz.ResApp, id, map[string]any{"attributes": attrs})
+	})
+}
+
+// SetAppHidden hides an app from dashboards and lists (or shows it again).
+func (s *Service) SetAppHidden(ctx context.Context, a Actor, id int64, hidden bool) error {
+	return s.DB.InTx(ctx, func(q *store.Queries) error {
+		if _, err := q.GetApp(ctx, id); err != nil {
+			return notFound(err)
+		}
+		if err := q.SetAppHidden(ctx, store.SetAppHiddenParams{Hidden: boolInt(hidden), ID: id}); err != nil {
+			return err
+		}
+		action := "app.show"
+		if hidden {
+			action = "app.hide"
+		}
+		return s.audit(ctx, q, a, action, authz.ResApp, id, nil)
 	})
 }
 

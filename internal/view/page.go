@@ -53,6 +53,7 @@ func (p Page) AdminTabs() []Tab {
 		{"users", "Users", "/admin/users", authz.UsersRead, authz.ResUser},
 		{"roles", "Roles", "/admin/roles", authz.RolesManage, authz.ResRole},
 		{"policies", "Policies", "/admin/policies", authz.PoliciesManage, authz.ResPolicy},
+		{"integrations", "Integrations", "/admin/integrations", authz.SettingsManage, authz.ResSettings},
 		{"audit", "Audit log", "/admin/audit", authz.AuditRead, authz.ResAudit},
 	}
 	var out []Tab

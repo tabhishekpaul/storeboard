@@ -34,12 +34,12 @@ func TestMatchAction(t *testing.T) {
 }
 
 func TestValidatePermission(t *testing.T) {
-	for _, ok := range []string{"*", "apps:read", "apps:*", "policies:manage"} {
+	for _, ok := range []string{"*", "apps:read", "apps:*", "policies:manage", "settings:manage"} {
 		if err := ValidatePermission(ok); err != nil {
 			t.Errorf("ValidatePermission(%q) = %v, want nil", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "apps", "apps:", "nope:read", "apps:fly"} {
+	for _, bad := range []string{"", "apps", "apps:", "nope:read", "apps:fly", "apps:create", "apps:delete"} {
 		if ValidatePermission(bad) == nil {
 			t.Errorf("ValidatePermission(%q) = nil, want error", bad)
 		}
@@ -164,12 +164,12 @@ func TestAuthorize(t *testing.T) {
 	}{
 		{"nil subject", nil, AppsRead, growthApp, office, false, ""},
 		{"disabled admin", disabledAdmin, AppsRead, growthApp, office, false, ""},
-		{"admin bypasses deny policies", admin, AppsDelete, gamesApp, home, true, ""},
+		{"admin bypasses deny policies", admin, AppsUpdate, gamesApp, home, true, ""},
 		{"analyst reads own team", analyst, AppsRead, growthApp, office, true, ""},
 		{"analyst denied other team", analyst, AppsRead, gamesApp, office, false, "team-scoped-apps"},
 		{"analyst reads untagged app", analyst, AppsRead, Resource{Type: ResApp, ID: "9"}, office, true, ""},
 		{"allow policy grants update", analyst, AppsUpdate, growthApp, office, true, "growth-edits-own"},
-		{"no grant for delete", analyst, AppsDelete, growthApp, office, false, ""},
+		{"no grant without role or policy", analyst, AppsUpdate, Resource{Type: ResApp, ID: "9"}, office, false, ""},
 		{"viewer from office", viewer, AppsRead, gamesApp, office, true, ""},
 		{"viewer from home denied", viewer, AppsRead, gamesApp, home, false, "user3-office-only"},
 		{"rbac miss", viewer, UsersManage, Resource{Type: ResUser}, office, false, ""},

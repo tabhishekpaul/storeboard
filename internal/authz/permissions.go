@@ -13,9 +13,7 @@ import (
 // or the global wildcard "*" (admin).
 const (
 	AppsRead   = "apps:read"
-	AppsCreate = "apps:create"
-	AppsUpdate = "apps:update"
-	AppsDelete = "apps:delete"
+	AppsUpdate = "apps:update" // edit attributes, hide/show
 
 	ReportsRead   = "reports:read"
 	ReportsExport = "reports:export"
@@ -55,9 +53,7 @@ type PermissionInfo struct {
 // Catalog lists every concrete permission, grouped by namespace order.
 var Catalog = []PermissionInfo{
 	{AppsRead, "View tracked apps and their data"},
-	{AppsCreate, "Add apps to track"},
-	{AppsUpdate, "Edit apps and their attributes"},
-	{AppsDelete, "Stop tracking and delete apps"},
+	{AppsUpdate, "Edit app attributes and hide or show apps"},
 	{ReportsRead, "View reports and charts"},
 	{ReportsExport, "Export data (CSV/JSON)"},
 	{AlertsRead, "View alert rules and history"},
@@ -67,7 +63,7 @@ var Catalog = []PermissionInfo{
 	{RolesManage, "Create and edit roles"},
 	{PoliciesManage, "Create and edit ABAC policies"},
 	{AuditRead, "View the audit log"},
-	{SettingsManage, "Change instance settings and credentials"},
+	{SettingsManage, "Connect Google Play / App Store Connect and run store syncs"},
 }
 
 func namespaces() []string {

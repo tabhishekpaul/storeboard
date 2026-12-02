@@ -85,7 +85,7 @@ func (q *Queries) AuditHeatmap(ctx context.Context, at int64) ([]AuditHeatmapRow
 
 const countAppsByPlatform = `-- name: CountAppsByPlatform :many
 
-SELECT platform, count(*) AS n FROM apps GROUP BY platform
+SELECT platform, count(*) AS n FROM apps WHERE hidden = 0 AND removed_at IS NULL GROUP BY platform
 `
 
 type CountAppsByPlatformRow struct {
@@ -142,43 +142,6 @@ func (q *Queries) CountEnabledPolicies(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const createApp = `-- name: CreateApp :one
-INSERT INTO apps (platform, store_id, name, attributes, created_by, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
-RETURNING id, platform, store_id, name, attributes, created_by, created_at
-`
-
-type CreateAppParams struct {
-	Platform   string
-	StoreID    string
-	Name       string
-	Attributes string
-	CreatedBy  sql.NullInt64
-	CreatedAt  int64
-}
-
-func (q *Queries) CreateApp(ctx context.Context, arg CreateAppParams) (App, error) {
-	row := q.db.QueryRowContext(ctx, createApp,
-		arg.Platform,
-		arg.StoreID,
-		arg.Name,
-		arg.Attributes,
-		arg.CreatedBy,
-		arg.CreatedAt,
-	)
-	var i App
-	err := row.Scan(
-		&i.ID,
-		&i.Platform,
-		&i.StoreID,
-		&i.Name,
-		&i.Attributes,
-		&i.CreatedBy,
-		&i.CreatedAt,
-	)
-	return i, err
 }
 
 const createPolicy = `-- name: CreatePolicy :one
@@ -265,15 +228,6 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 	return err
 }
 
-const deleteApp = `-- name: DeleteApp :exec
-DELETE FROM apps WHERE id = ?
-`
-
-func (q *Queries) DeleteApp(ctx context.Context, id int64) error {
-	_, err := q.db.ExecContext(ctx, deleteApp, id)
-	return err
-}
-
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at < ?
 `
@@ -304,6 +258,15 @@ func (q *Queries) DeleteSession(ctx context.Context, idHash string) error {
 	return err
 }
 
+const deleteStoreConnection = `-- name: DeleteStoreConnection :exec
+DELETE FROM store_connections WHERE provider = ?
+`
+
+func (q *Queries) DeleteStoreConnection(ctx context.Context, provider string) error {
+	_, err := q.db.ExecContext(ctx, deleteStoreConnection, provider)
+	return err
+}
+
 const deleteUserSessions = `-- name: DeleteUserSessions :exec
 DELETE FROM sessions WHERE user_id = ?
 `
@@ -314,7 +277,7 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID int64) error {
 }
 
 const getApp = `-- name: GetApp :one
-SELECT id, platform, store_id, name, attributes, created_by, created_at FROM apps WHERE id = ?
+SELECT id, platform, store_id, name, attributes, created_by, created_at, source, bundle_id, external_id, hidden, synced_at, removed_at FROM apps WHERE id = ?
 `
 
 func (q *Queries) GetApp(ctx context.Context, id int64) (App, error) {
@@ -328,6 +291,12 @@ func (q *Queries) GetApp(ctx context.Context, id int64) (App, error) {
 		&i.Attributes,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Source,
+		&i.BundleID,
+		&i.ExternalID,
+		&i.Hidden,
+		&i.SyncedAt,
+		&i.RemovedAt,
 	)
 	return i, err
 }
@@ -376,6 +345,29 @@ func (q *Queries) GetSession(ctx context.Context, idHash string) (Session, error
 	return i, err
 }
 
+const getStoreConnection = `-- name: GetStoreConnection :one
+SELECT id, provider, config, secret, status, last_error, last_sync_at, app_count, created_by, created_at, updated_at FROM store_connections WHERE provider = ?
+`
+
+func (q *Queries) GetStoreConnection(ctx context.Context, provider string) (StoreConnection, error) {
+	row := q.db.QueryRowContext(ctx, getStoreConnection, provider)
+	var i StoreConnection
+	err := row.Scan(
+		&i.ID,
+		&i.Provider,
+		&i.Config,
+		&i.Secret,
+		&i.Status,
+		&i.LastError,
+		&i.LastSyncAt,
+		&i.AppCount,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertAudit = `-- name: InsertAudit :exec
 
 INSERT INTO audit_log (at, actor_id, actor_email, action, resource_type, resource_id, ip, details)
@@ -410,7 +402,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 
 const listApps = `-- name: ListApps :many
 
-SELECT id, platform, store_id, name, attributes, created_by, created_at FROM apps ORDER BY name
+SELECT id, platform, store_id, name, attributes, created_by, created_at, source, bundle_id, external_id, hidden, synced_at, removed_at FROM apps ORDER BY removed_at IS NOT NULL, name COLLATE NOCASE
 `
 
 // Apps ----------------------------------------------------------------------
@@ -431,6 +423,12 @@ func (q *Queries) ListApps(ctx context.Context) ([]App, error) {
 			&i.Attributes,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.Source,
+			&i.BundleID,
+			&i.ExternalID,
+			&i.Hidden,
+			&i.SyncedAt,
+			&i.RemovedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -569,6 +567,81 @@ func (q *Queries) ListPolicies(ctx context.Context) ([]Policy, error) {
 	return items, nil
 }
 
+const listStoreConnections = `-- name: ListStoreConnections :many
+
+SELECT id, provider, config, secret, status, last_error, last_sync_at, app_count, created_by, created_at, updated_at FROM store_connections ORDER BY provider
+`
+
+// Store connections ----------------------------------------------------------
+func (q *Queries) ListStoreConnections(ctx context.Context) ([]StoreConnection, error) {
+	rows, err := q.db.QueryContext(ctx, listStoreConnections)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StoreConnection{}
+	for rows.Next() {
+		var i StoreConnection
+		if err := rows.Scan(
+			&i.ID,
+			&i.Provider,
+			&i.Config,
+			&i.Secret,
+			&i.Status,
+			&i.LastError,
+			&i.LastSyncAt,
+			&i.AppCount,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markMissingAppsRemoved = `-- name: MarkMissingAppsRemoved :execrows
+UPDATE apps SET removed_at = ?1
+WHERE source = ?2 AND removed_at IS NULL
+  AND (synced_at IS NULL OR synced_at < ?1)
+`
+
+type MarkMissingAppsRemovedParams struct {
+	SyncTime sql.NullInt64
+	Source   string
+}
+
+// Apps from a source that were not seen in the sync that ran at sync_time.
+func (q *Queries) MarkMissingAppsRemoved(ctx context.Context, arg MarkMissingAppsRemovedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markMissingAppsRemoved, arg.SyncTime, arg.Source)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setAppHidden = `-- name: SetAppHidden :exec
+UPDATE apps SET hidden = ? WHERE id = ?
+`
+
+type SetAppHiddenParams struct {
+	Hidden int64
+	ID     int64
+}
+
+func (q *Queries) SetAppHidden(ctx context.Context, arg SetAppHiddenParams) error {
+	_, err := q.db.ExecContext(ctx, setAppHidden, arg.Hidden, arg.ID)
+	return err
+}
+
 const setPolicyEnabled = `-- name: SetPolicyEnabled :exec
 UPDATE policies SET enabled = ?, updated_at = ? WHERE id = ?
 `
@@ -581,6 +654,32 @@ type SetPolicyEnabledParams struct {
 
 func (q *Queries) SetPolicyEnabled(ctx context.Context, arg SetPolicyEnabledParams) error {
 	_, err := q.db.ExecContext(ctx, setPolicyEnabled, arg.Enabled, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setStoreConnectionResult = `-- name: SetStoreConnectionResult :exec
+UPDATE store_connections
+SET status = ?1, last_error = ?2,
+    last_sync_at = ?3, app_count = ?4, updated_at = ?3
+WHERE provider = ?5
+`
+
+type SetStoreConnectionResultParams struct {
+	Status     string
+	LastError  string
+	LastSyncAt sql.NullInt64
+	AppCount   int64
+	Provider   string
+}
+
+func (q *Queries) SetStoreConnectionResult(ctx context.Context, arg SetStoreConnectionResultParams) error {
+	_, err := q.db.ExecContext(ctx, setStoreConnectionResult,
+		arg.Status,
+		arg.LastError,
+		arg.LastSyncAt,
+		arg.AppCount,
+		arg.Provider,
+	)
 	return err
 }
 
@@ -597,4 +696,98 @@ type TouchSessionParams struct {
 func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
 	_, err := q.db.ExecContext(ctx, touchSession, arg.LastSeenAt, arg.ExpiresAt, arg.IDHash)
 	return err
+}
+
+const updateAppAttributes = `-- name: UpdateAppAttributes :exec
+UPDATE apps SET attributes = ? WHERE id = ?
+`
+
+type UpdateAppAttributesParams struct {
+	Attributes string
+	ID         int64
+}
+
+func (q *Queries) UpdateAppAttributes(ctx context.Context, arg UpdateAppAttributesParams) error {
+	_, err := q.db.ExecContext(ctx, updateAppAttributes, arg.Attributes, arg.ID)
+	return err
+}
+
+const upsertStoreConnection = `-- name: UpsertStoreConnection :exec
+INSERT INTO store_connections (provider, config, secret, status, last_error, created_by, created_at, updated_at)
+VALUES (?1, ?2, ?3, 'pending', '', ?4, ?5, ?5)
+ON CONFLICT (provider) DO UPDATE SET
+    config = excluded.config, secret = excluded.secret, status = 'pending',
+    last_error = '', created_by = excluded.created_by, updated_at = excluded.updated_at
+`
+
+type UpsertStoreConnectionParams struct {
+	Provider  string
+	Config    string
+	Secret    []byte
+	CreatedBy sql.NullInt64
+	Now       int64
+}
+
+func (q *Queries) UpsertStoreConnection(ctx context.Context, arg UpsertStoreConnectionParams) error {
+	_, err := q.db.ExecContext(ctx, upsertStoreConnection,
+		arg.Provider,
+		arg.Config,
+		arg.Secret,
+		arg.CreatedBy,
+		arg.Now,
+	)
+	return err
+}
+
+const upsertSyncedApp = `-- name: UpsertSyncedApp :one
+INSERT INTO apps (platform, store_id, name, bundle_id, external_id, source, attributes, created_at, synced_at)
+VALUES (?1, ?2, ?3, ?4, ?5,
+        ?6, '{}', ?7, ?7)
+ON CONFLICT (platform, store_id) DO UPDATE SET
+    name        = excluded.name,
+    bundle_id   = excluded.bundle_id,
+    external_id = excluded.external_id,
+    source      = excluded.source,
+    synced_at   = excluded.synced_at,
+    removed_at  = NULL
+RETURNING id, platform, store_id, name, attributes, created_by, created_at, source, bundle_id, external_id, hidden, synced_at, removed_at
+`
+
+type UpsertSyncedAppParams struct {
+	Platform   string
+	StoreID    string
+	Name       string
+	BundleID   string
+	ExternalID string
+	Source     string
+	Now        int64
+}
+
+func (q *Queries) UpsertSyncedApp(ctx context.Context, arg UpsertSyncedAppParams) (App, error) {
+	row := q.db.QueryRowContext(ctx, upsertSyncedApp,
+		arg.Platform,
+		arg.StoreID,
+		arg.Name,
+		arg.BundleID,
+		arg.ExternalID,
+		arg.Source,
+		arg.Now,
+	)
+	var i App
+	err := row.Scan(
+		&i.ID,
+		&i.Platform,
+		&i.StoreID,
+		&i.Name,
+		&i.Attributes,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.Source,
+		&i.BundleID,
+		&i.ExternalID,
+		&i.Hidden,
+		&i.SyncedAt,
+		&i.RemovedAt,
+	)
+	return i, err
 }

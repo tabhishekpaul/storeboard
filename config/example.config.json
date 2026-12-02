@@ -11,6 +11,12 @@
     "secure_cookies": false,
     "login_rate_limit": 10
   },
+  "secrets": {
+    "key_file": "data/secret.key"
+  },
+  "sync": {
+    "interval": "6h"
+  },
   "log": {
     "level": "info",
     "format": "text"

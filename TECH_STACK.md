@@ -1,6 +1,8 @@
 # Storeboard: Tech Stack
 
-Storeboard is a self-hosted, open-source dashboard for mobile app analytics and App Store Optimization (ASO). It covers the same ground as [AppRankly](https://github.com/zmsp/AppRankly), but it is written from scratch in Go and ships as one static binary.
+Storeboard is a self-hosted, open-source dashboard for mobile app analytics and App Store Optimization (ASO). It is inspired by [AppRankly](https://github.com/zmsp/AppRankly) but written from scratch in Go, and it ships as one static binary.
+
+**Scope: your own apps only.** Storeboard shows how *your* store listings perform: impressions, page views, conversion, search terms, installs, ratings, reviews and metadata quality. It does **not** track chart ranks, keyword rankings against other apps, or competitors.
 
 AppRankly runs Node/Express on the backend and a React/Vite/Tailwind SPA on the frontend. Storeboard replaces both with **Go + Fiber + server-rendered HTML + htmx + Alpine.js**. There is no Node toolchain, no SPA, and no CGO.
 
@@ -28,7 +30,7 @@ AppRankly runs Node/Express on the backend and a React/Vite/Tailwind SPA on the 
 | Templates | [templ](https://github.com/a-h/templ) | v0.3.x | Type-safe components compiled to Go, which suits htmx fragment rendering |
 | Interactivity | [htmx](https://htmx.org) | **2.0.x** | Partial page updates, polling, SSE, and boosted navigation |
 | Client state | [Alpine.js](https://alpinejs.dev) | **3.17.x** (CSP build) | Small reactive sprinkles; components are registered in `app.js` so the CSP can stay strict |
-| Charts | [uPlot](https://github.com/leeoniya/uPlot) | 1.6.x | About 50 KB and very fast for time series (ranks, installs, ratings) |
+| Charts | [uPlot](https://github.com/leeoniya/uPlot) | 1.6.x | About 50 KB and very fast for time series (conversion, installs, ratings) |
 | Font | Poppins (self-hosted woff2, weights 300–600) | 5.3.x | Served from the binary; no Google Fonts request |
 | CSS | Hand-written modern CSS | n/a | Custom properties, native nesting, container queries, and dark mode, with no build step |
 | Database | SQLite via [`modernc.org/sqlite`](https://gitlab.com/cznic/sqlite) | v1.64.x | Pure-Go driver, so the build needs no CGO. Runs in WAL mode |
@@ -37,11 +39,10 @@ AppRankly runs Node/Express on the backend and a React/Vite/Tailwind SPA on the 
 | Scheduler | [gocron](https://github.com/go-co-op/gocron) | v2.23.x | Cron and interval jobs, singleton mode, and job events |
 | Auth | DB-backed sessions + argon2id (`golang.org/x/crypto`) | n/a | Opaque cookie token, only its SHA-256 stored, so admins can revoke a user's sessions instantly. No JWTs in the browser |
 | Authorization | `internal/authz` (own code) | n/a | RBAC roles + ABAC JSON policies, deny-overrides, policy simulator |
-| Apple API auth | [`golang-jwt/jwt/v5`](https://github.com/golang-jwt/jwt) | v5.4.x | ES256 tokens for the App Store Connect API |
-| Google auth | `golang.org/x/oauth2/google` | n/a | Service-account tokens for the Play Console GCS reports bucket, without pulling in the large `cloud.google.com/go` SDK |
-| HTML scraping | [goquery](https://github.com/PuerkitoBio/goquery) | n/a | Public Google Play listing pages (best effort) |
+| Store API auth | stdlib `crypto/ecdsa`, `crypto/rsa` | n/a | ES256 JWTs for App Store Connect and the RS256 OAuth JWT-bearer flow for Google service accounts, signed in-house; no SDKs |
+| Credential storage | `internal/secrets` (AES-256-GCM) | stdlib | Store keys encrypted at rest; key from `STOREBOARD_SECRET_KEY` or a 0600 key file |
 | Logging | `log/slog` | stdlib | Structured JSON logs (through a json/v2-backed handler) |
-| Notifications | ntfy, generic webhooks, SMTP (`net/smtp`) | stdlib | Rank, rating, and install threshold alerts |
+| Notifications | ntfy, generic webhooks, SMTP (`net/smtp`) | stdlib | Rating, review, conversion and install alerts |
 | LLM (optional) | Raw `net/http` + json/v2 against Anthropic / OpenAI / Gemini APIs | n/a | AI-assisted ASO with no heavy SDKs. Provider and model are set in config |
 
 ---
@@ -89,19 +90,23 @@ app := fiber.New(fiber.Config{
 
 | Feature | Data source | Stack pieces |
 |---|---|---|
-| Installs, uninstalls, and active devices (Android) | Play Console reports in GCS (`gs://pubsite_prod_…/stats/…`), CSV | `x/oauth2/google`, GCS JSON API over `net/http`, `encoding/csv` |
-| Units, sales, and proceeds (iOS) | App Store Connect API Sales & Trends reports (gzipped TSV) | `jwt/v5` ES256, `compress/gzip`, `encoding/csv` |
-| App metadata, ratings, and versions | iTunes Search/Lookup API (`itunes.apple.com/lookup`), Play listing page | json/v2, goquery |
-| Top-chart rank tracking per country and category | Apple Marketing RSS feeds, Play top charts (best effort) | json/v2 streaming, gocron |
-| Keyword rank tracking | iTunes Search API, Play search results | gocron, SQLite time series |
-| Reviews | App Store customer-reviews RSS (JSON), Play reviews (best effort) | json/v2, goquery |
-| ASO Studio (keyword ideas, competitor diff, listing audit, review summaries) | Store autocomplete + optional LLM | `net/http`, json/v2 |
+| **App discovery** ✅ built | App Store Connect API `GET /v1/apps`; Play Developer Reporting API `apps:search` | stdlib ES256/RS256 signing, json/v2 |
+| Store listing metadata per locale (title, subtitle, description, keywords, what's new) | App Store Connect API (app info + version localizations); Google Play Developer API (`edits.listings`) | json/v2 |
+| Listing health audit (character limits, unused keyword space, missing locales, duplicated words) | Derived from the metadata above | Go rules; optional LLM suggestions |
+| Store funnel: impressions, product page views, conversion, downloads by source (search, browse, referrer) | App Store Connect Analytics Reports API; Play Console store performance reports (GCS) | `compress/gzip`, `encoding/csv`, SQLite time series |
+| Search terms that bring visitors and installs | App Store Connect analytics (source/search breakdowns); Play store performance by search term | SQLite time series |
+| Installs, uninstalls, active devices (Android) | Play Console reports in GCS (`gs://pubsite_prod_…/stats/…`) | GCS JSON API over `net/http`, `encoding/csv` |
+| Units, sales and proceeds (iOS) | App Store Connect Sales & Trends reports | `compress/gzip`, `encoding/csv` |
+| Ratings and reviews, with replies | App Store Connect `customerReviews`; Google Play Developer API `reviews` | json/v2 |
+| Review insights (themes, sentiment) | Synced reviews + optional LLM | `net/http`, json/v2 |
 | Retention and cohorts | Derived from synced daily stats | SQL window functions in SQLite |
 | Alerts | Rules on any metric | gocron, ntfy/webhook/SMTP |
 | Notes and release markers | Local | SQLite, Markdown rendered with [goldmark](https://github.com/yuin/goldmark) |
 | Reports and export | Local | CSV, JSON (v2), and a full SQLite backup through `VACUUM INTO` |
 
-> Google Play has no public metadata API, so Play scraping is **best effort**. It is isolated behind an interface so a broken parser cannot affect anything else.
+> Everything comes from your own developer accounts through official APIs; no scraping of public store pages.
+>
+> **Out of scope:** top-chart rank tracking, keyword rank tracking, competitor apps and benchmarks.
 
 ---
 
@@ -120,15 +125,15 @@ app := fiber.New(fiber.Config{
 │     ├── web handlers  → templ components (full / partial)│
 │     └── /api/v1       → JSON (encoding/json/v2)          │
 │                                                          │
-│  service layer (apps, ranks, keywords, reviews, alerts)  │
+│  service layer (apps, listings, funnel, reviews, alerts) │
 │     │                                                    │
 │  store (sqlc-generated) ── SQLite (modernc, WAL)         │
 │                                                          │
-│  jobs (gocron) ── sync/play · sync/appstore · ranks ·    │
-│                   keywords · reviews · alerts · backup   │
+│  jobs (gocron) ── sync/apps · listings · funnel metrics · │
+│                   reviews · alerts · backup              │
 │     │                                                    │
-│  providers ── appstoreconnect · playconsole · itunes ·   │
-│               playscrape · llm · notify                  │
+│  providers ── appstore (ASC API) · googleplay (Play     │
+│               Developer + Reporting APIs) · llm · notify │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -189,7 +194,7 @@ storeboard/
 ## 8. Data and storage
 
 - **SQLite pragmas:** `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`, `busy_timeout=5000`.
-- **Time series:** narrow tables such as `rank_snapshot(app_id, country, chart, position, captured_at)`, indexed on `(app_id, captured_at)`. Daily rollups are computed in SQL.
+- **Time series:** narrow tables such as `metric_daily(app_id, metric, country, source, day, value)` for funnel and install metrics, indexed on `(app_id, metric, day)`. Rollups are computed in SQL.
 - **Migrations:** goose with an embedded FS, run automatically on `storeboard serve` or explicitly with `storeboard migrate`.
 - **Backups:** a scheduled `VACUUM INTO 'data/backups/…'` job keeps N snapshots.
 - **Secrets:** API keys (`.p8`, service-account JSON, LLM keys) live in `data/keys/`, and `config.json` refers to them by path. Docker secrets are supported through `*_FILE` env vars. All file access uses `os.Root` so paths cannot escape `data/`.
@@ -241,7 +246,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/storeboard ./cmd/storeb
 
 - ~~License~~ decided: **AGPL-3.0**.
 - ~~Multi-user~~ decided: **multiple admins + roles + ABAC** (see §13).
-- **GitHub repo stats tracking** (an AppRankly extra). Deferred and treated as a plugin-style provider.
+- ~~Competitor and rank tracking~~ decided: **out of scope**; Storeboard covers only the user's own apps.
 
 ---
 
